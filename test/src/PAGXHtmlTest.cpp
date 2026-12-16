@@ -4629,6 +4629,43 @@ CLI_TEST(PAGXHtmlTest, Woff2RoundTripPerGlyphTransformKeepsPosition) {
   EXPECT_FLOAT_EQ(textLayer->top, 38.0f);
 }
 
+CLI_TEST(PAGXHtmlTest, PerGlyphRotationDecomposesTransform) {
+  std::string xml =
+      "<pagx width=\"200\" height=\"100\">" + std::string(RoundTripFontResources()) +
+      "<Layer width=\"200\" height=\"100\">"
+      "<Text text=\"AB\" fontFamily=\"CustomFont\" fontSize=\"16\" position=\"20,30\">"
+      "<GlyphRun font=\"@rtFont\" fontSize=\"16\" glyphs=\"1,2\" x=\"10\" y=\"24\" "
+      "positions=\"0,0;16,0\" rotations=\"45,0\"/>"
+      "</Text>"
+      "<Fill color=\"#3B82F6\"/>"
+      "</Layer></pagx>";
+  pagx::HTMLExportOptions options;
+  options.extractStyleSheet = false;
+  auto html = LoadXMLAndConvert(xml, options, false);
+  ASSERT_FALSE(html.empty());
+  EXPECT_NE(html.find("transform:translate(-9.7574px, 7.5563px) rotate(45deg)"), std::string::npos)
+      << html;
+  EXPECT_EQ(html.find("transform:matrix("), std::string::npos) << html;
+}
+
+CLI_TEST(PAGXHtmlTest, TextModifierRotationDecomposesTransform) {
+  std::string xml =
+      "<pagx width=\"200\" height=\"100\">" + std::string(RoundTripFontResources()) +
+      "<Layer width=\"200\" height=\"100\">"
+      "<Text text=\"AB\" fontFamily=\"CustomFont\" fontSize=\"1000\" position=\"20,30\">"
+      "<GlyphRun font=\"@rtFont\" fontSize=\"1000\" glyphs=\"1,2\"/>"
+      "</Text>"
+      "<TextModifier rotation=\"10\"><RangeSelector start=\"0\" end=\"1\"/></TextModifier>"
+      "<Fill color=\"#3B82F6\"/>"
+      "</Layer></pagx>";
+  pagx::HTMLExportOptions options;
+  options.extractStyleSheet = false;
+  auto html = LoadXMLAndConvert(xml, options, false);
+  ASSERT_FALSE(html.empty());
+  EXPECT_NE(html.find("transform:rotate(10deg)"), std::string::npos) << html;
+  EXPECT_EQ(html.find("transform:matrix("), std::string::npos) << html;
+}
+
 CLI_TEST(PAGXHtmlTest, Woff2TextHostEmittedOnceAcrossPlacements) {
   // The Background and Foreground placement passes both paint the Text (its Fill is a background
   // painter, its Stroke a foreground one). Only one data-pagx-text host may survive: the importer
@@ -8035,6 +8072,9 @@ static std::array<double, 6> ParseCssTransformMatrix(const std::string& value) {
     } else if (name == "rotate" && !args.empty()) {
       double r = args[0] * kDegToRad;
       factor = {std::cos(r), std::sin(r), -std::sin(r), std::cos(r), 0.0, 0.0};
+    } else if (name == "skew" && !args.empty()) {
+      factor[2] = std::tan(args[0] * kDegToRad);
+      factor[1] = args.size() > 1 ? std::tan(args[1] * kDegToRad) : 0.0;
     } else if (name == "skewX" && !args.empty()) {
       factor[2] = std::tan(args[0] * kDegToRad);
     } else if (name == "skewY" && !args.empty()) {
@@ -8174,6 +8214,105 @@ CLI_TEST(PAGXHtmlTest, GroupAnimatedTransformMatchesStaticMatrix) {
   for (int i = 0; i < 6; ++i) {
     EXPECT_NEAR(staticMatrix[i], animatedMatrix[i], 2e-3) << "component " << i;
   }
+}
+
+CLI_TEST(PAGXHtmlTest, AnimationLayerDualAxisSkewEmitsSkewFunction) {
+  const char* xml = R"(<pagx width="320" height="200">
+    <Layer id="shearBox" x="60" y="60" width="80" height="80">
+      <Path data="M 8,12 L 72,34 L 24,72 Z"/>
+      <Fill color="#4F46E5"/>
+    </Layer>
+    <Animations>
+      <Animation id="shear" duration="60" frameRate="60" loop="once">
+        <Object target="shearBox">
+          <Channel name="skew.x" type="float">
+            <Key time="0" value="10" interpolation="linear"/>
+            <Key time="60" value="15"/>
+          </Channel>
+          <Channel name="skew.y" type="float">
+            <Key time="0" value="20" interpolation="linear"/>
+            <Key time="60" value="25"/>
+          </Channel>
+        </Object>
+      </Animation>
+    </Animations>
+  </pagx>)";
+
+  pagx::HTMLExportOptions options;
+  options.extractStyleSheet = false;
+  auto html = LoadXMLAndConvert(xml, options);
+  ASSERT_FALSE(html.empty());
+  auto tag = FindTagContaining(html, "id=\"shearBox\"");
+  ASSERT_FALSE(tag.empty());
+  auto rule = KeyframesRuleNamed(html, AnimationNameOfTag(tag));
+  ASSERT_FALSE(rule.empty()) << html;
+  EXPECT_NE(rule.find("skew(10deg, 20deg)"), std::string::npos) << rule;
+  EXPECT_NE(rule.find("skew(15deg, 25deg)"), std::string::npos) << rule;
+  EXPECT_EQ(rule.find("matrix("), std::string::npos) << rule;
+
+  auto first = KeyframeStopOf(html, "id=\"shearBox\"", "0%");
+  ASSERT_FALSE(first.empty()) << html;
+  auto matrix = ParseCssTransformMatrix(CssValueOf(first, "transform"));
+  constexpr double kDegToRad = 3.14159265358979323846 / 180.0;
+  EXPECT_NEAR(matrix[0], 1.0, 1e-5);
+  EXPECT_NEAR(matrix[1], std::tan(20.0 * kDegToRad), 1e-4);
+  EXPECT_NEAR(matrix[2], std::tan(10.0 * kDegToRad), 1e-4);
+  EXPECT_NEAR(matrix[3], 1.0, 1e-5);
+}
+
+CLI_TEST(PAGXHtmlTest, StaticMatrixFallbackDecomposesToFunctions) {
+  const char* xml = R"(<pagx width="300" height="200">
+    <Layer id="rotScale" x="0" y="0" width="100" height="100"
+           matrix="1.7320508,1,-0.5,0.8660254,0,0">
+      <Rectangle position="50,50" size="100,100"/>
+      <Fill color="#FF0000"/>
+    </Layer>
+    <Layer id="skewed" x="100" y="0" width="100" height="100" matrix="1,0,0.3639702,1,0,0">
+      <Rectangle position="50,50" size="100,100"/>
+      <Fill color="#00FF00"/>
+    </Layer>
+    <Layer id="shifted" x="0" y="100" width="100" height="100"
+           matrix="1.7320508,1,-0.5,0.8660254,35.123456,7.654321">
+      <Rectangle position="50,50" size="100,100"/>
+      <Fill color="#0000FF"/>
+    </Layer>
+  </pagx>)";
+
+  pagx::HTMLExportOptions options;
+  options.extractStyleSheet = false;
+  auto html = LoadXMLAndConvert(xml, options, false);
+  ASSERT_FALSE(html.empty());
+  auto rotScaleTag = FindTagContaining(html, "id=\"rotScale\"");
+  auto skewedTag = FindTagContaining(html, "id=\"skewed\"");
+  auto shiftedTag = FindTagContaining(html, "id=\"shifted\"");
+  ASSERT_FALSE(rotScaleTag.empty()) << html;
+  ASSERT_FALSE(skewedTag.empty()) << html;
+  ASSERT_FALSE(shiftedTag.empty()) << html;
+  EXPECT_NE(rotScaleTag.find("transform:rotate(30deg) scale(2, 1)"), std::string::npos)
+      << rotScaleTag;
+  EXPECT_NE(skewedTag.find("transform:skewX(20deg)"), std::string::npos) << skewedTag;
+  EXPECT_NE(shiftedTag.find("transform:translate(35.1235px, 7.6543px) rotate(30deg) scale(2, 1)"),
+            std::string::npos)
+      << shiftedTag;
+  EXPECT_EQ(html.find("transform:matrix("), std::string::npos) << html;
+}
+
+CLI_TEST(PAGXHtmlTest, StaticRepeaterCopyMatrixDecomposesToFunctions) {
+  const char* xml = R"(<pagx width="200" height="200">
+    <Layer id="repLayer" width="200" height="200">
+      <Rectangle position="60,100" size="40,20"/>
+      <Fill color="#1D4ED8"/>
+      <Repeater id="rep" copies="2" position="60,0" rotation="30" scale="2,1" anchor="0,0"/>
+    </Layer>
+  </pagx>)";
+
+  pagx::HTMLExportOptions options;
+  options.extractStyleSheet = false;
+  auto html = LoadXMLAndConvert(xml, options, false);
+  ASSERT_FALSE(html.empty());
+  EXPECT_NE(html.find("transform:translate(60px, 0) rotate(30deg) scale(2, 1)"), std::string::npos)
+      << html;
+  EXPECT_EQ(html.find("transform:matrix("), std::string::npos) << html;
 }
 
 // Repeated timestamps encode an instantaneous jump: the first key is the value just before the

@@ -132,14 +132,47 @@ static bool CopyUrlToken(const std::string& style, size_t& i, std::string& resul
   return true;
 }
 
+// True when a `transform` declaration starts at `offset`: its property name is followed by a
+// colon, and the declaration begins at the start of the style or right after a `;`. Transform
+// function lists carry translations in `px` whose sub-pixel precision has to survive, just as the
+// matrix components this pass already leaves alone.
+static bool IsTransformDeclarationAt(const std::string& style, size_t offset) {
+  size_t previous = offset;
+  while (previous > 0 && (style[previous - 1] == ' ' || style[previous - 1] == '\t')) {
+    previous--;
+  }
+  if (previous > 0 && style[previous - 1] != ';') {
+    return false;
+  }
+  size_t pos = offset;
+  while (pos < style.size() && (style[pos] == ' ' || style[pos] == '\t')) {
+    pos++;
+  }
+  static constexpr const char* PROPERTY = "transform";
+  static constexpr size_t PROPERTY_LENGTH = 9;
+  if (style.compare(pos, PROPERTY_LENGTH, PROPERTY) != 0) {
+    return false;
+  }
+  pos += PROPERTY_LENGTH;
+  while (pos < style.size() && (style[pos] == ' ' || style[pos] == '\t')) {
+    pos++;
+  }
+  return pos < style.size() && style[pos] == ':';
+}
+
 // Rounds every <number>px in a CSS style fragment to at most two decimal places. Matching on
 // the `px` suffix keeps transform matrix components, color channels, rotation angles (deg),
-// scale factors, and SVG path data untouched.
+// scale factors, and SVG path data untouched. A `transform` declaration keeps the full precision
+// of its `px` values so the translations in a decomposed function list are not rounded away.
 static std::string RoundPxInStyle(const std::string& style) {
   std::string result;
   result.reserve(style.size());
   size_t i = 0;
+  bool inTransform = false;
   while (i < style.size()) {
+    if (i == 0 || style[i - 1] == ';') {
+      inTransform = IsTransformDeclarationAt(style, i);
+    }
     if (CopyUrlToken(style, i, result)) {
       continue;
     }
@@ -194,6 +227,16 @@ static std::string RoundPxInStyle(const std::string& style) {
 
     std::string numStr = style.substr(numStart, j - numStart);
     float value = static_cast<float>(std::atof(numStr.c_str()));
+    if (inTransform) {
+      if (value == 0.0f) {
+        result += "0";
+      } else {
+        result += numStr;
+        result += "px";
+      }
+      i = j + 2;
+      continue;
+    }
     auto rounded = CoordToString(value);
     result += rounded;
     if (rounded != "0") {

@@ -1359,10 +1359,7 @@ void HTMLWriter::writeTextModifier(HTMLBuilder& out, const std::vector<GeoInfo>&
           charStyle += ";font-family:'" + fontResult.familyName + "'";
           charStyle += ";font-size:" + CssFloatToString(fontSize) + "px;line-height:1";
           if (!transformOnly.isIdentity()) {
-            charStyle += ";transform:matrix(" + CssFloatToString(transformOnly.a) + "," +
-                         CssFloatToString(transformOnly.b) + "," +
-                         CssFloatToString(transformOnly.c) + "," +
-                         CssFloatToString(transformOnly.d) + ",0,0)";
+            charStyle += ";transform:" + DecomposeMatrixToCSS(transformOnly);
             charStyle += ";transform-origin:0 0";
           }
 
@@ -2865,11 +2862,16 @@ void HTMLWriter::writeEmbeddedShapeGlyphsAsFont(HTMLBuilder& out, const Text* te
           float txFull = m00 * (anchorX + posX) + m01 * (anchorY + cssTop) - anchorX;
           float tyFull = m10 * (anchorX + posX) + m11 * (anchorY + cssTop) - anchorY;
 
-          // CSS matrix(a, b, c, d, e, f) maps (x,y) to (a*x+c*y+e, b*x+d*y+f)
-          charStyle += ";transform:matrix(" + CssFloatToString(m00) + "," + CssFloatToString(m10) +
-                       "," + CssFloatToString(m01) + "," + CssFloatToString(m11) + "," +
-                       CssFloatToString(txFull - cssLeft) + "," +
-                       CssFloatToString(tyFull - cssTop) + ")";
+          // Emit the transform as the translate / rotate / skew / scale function list it
+          // decomposes into, instead of one opaque matrix.
+          Matrix glyphMatrix = {};
+          glyphMatrix.a = m00;
+          glyphMatrix.b = m10;
+          glyphMatrix.c = m01;
+          glyphMatrix.d = m11;
+          glyphMatrix.tx = txFull - cssLeft;
+          glyphMatrix.ty = tyFull - cssTop;
+          charStyle += ";transform:" + DecomposeMatrixToCSS(glyphMatrix);
           charStyle += ";transform-origin:0 0";
         }
 

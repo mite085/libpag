@@ -293,11 +293,11 @@ void AppendPoseSkew(std::string& tf, const BundleChannelSet& chSet, Frame t,
     float skewY = EvalFloatChannel(chSet.layerSkewYCh, t, values.baseSkewY);
     // One shear matrix carries both axes in the runtime: [[1, tan(x)], [tan(y), 1]]. Chaining
     // `skewX(a) skewY(b)` multiplies two matrices instead, which adds a tan(x)*tan(y) term to the
-    // first element and overshoots whenever both angles are non-zero.
+    // first element and overshoots whenever both angles are non-zero. CSS `skew(a, b)` is that
+    // single matrix (1, tan b, tan a, 1), so the authored angles stay as one function pair.
     if (!FloatNearlyZero(skewX) && !FloatNearlyZero(skewY)) {
-      constexpr float DEG_TO_RAD = 3.14159265358979323846f / 180.0f;
-      AppendTransformPart(tf, "matrix(1, " + CssFloatToString(std::tan(skewY * DEG_TO_RAD)) + ", " +
-                                  CssFloatToString(std::tan(skewX * DEG_TO_RAD)) + ", 1, 0, 0)");
+      AppendTransformPart(
+          tf, "skew(" + CssFloatToString(skewX) + "deg, " + CssFloatToString(skewY) + "deg)");
     } else if (chSet.layerSkewXCh != nullptr || !FloatNearlyZero(skewX)) {
       AppendTransformPart(tf, "skewX(" + CssFloatToString(skewX) + "deg)");
     } else if (chSet.layerSkewYCh != nullptr || !FloatNearlyZero(skewY)) {

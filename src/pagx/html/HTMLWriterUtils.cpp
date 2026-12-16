@@ -36,6 +36,7 @@
 #include "pagx/nodes/ImagePattern.h"
 #include "pagx/nodes/SolidColor.h"
 #include "pagx/runtime/Matrix3DDecompose.h"
+#include "pagx/runtime/MatrixDecompose.h"
 #include "pagx/svg/SVGBlendMode.h"
 #include "pagx/types/Alignment.h"
 #include "pagx/types/Arrangement.h"
@@ -426,6 +427,38 @@ std::string MatrixToCSS(const Matrix& m) {
   return r;
 }
 
+std::string DecomposeMatrixToCSS(const Matrix& m) {
+  auto components = DecomposeAffine(m.a, m.b, m.c, m.d, m.tx, m.ty);
+  const float degrees = components.rotation * 180.0f / static_cast<float>(M_PI);
+  const float skewDegrees = components.skew * 180.0f / static_cast<float>(M_PI);
+  std::string r;
+  if (!FloatNearlyZero(m.tx) || !FloatNearlyZero(m.ty)) {
+    r += "translate(" + CssFloatToString(m.tx) + "px, " + CssFloatToString(m.ty) + "px)";
+  }
+  if (!FloatNearlyZero(degrees)) {
+    if (!r.empty()) {
+      r += ' ';
+    }
+    r += "rotate(" + CssFloatToString(degrees) + "deg)";
+  }
+  if (!FloatNearlyZero(components.skew)) {
+    if (!r.empty()) {
+      r += ' ';
+    }
+    r += "skewX(" + CssFloatToString(skewDegrees) + "deg)";
+  }
+  const bool scaleXOne = FloatNearlyZero(components.scaleX - 1.0f);
+  const bool scaleYOne = FloatNearlyZero(components.scaleY - 1.0f);
+  if (!scaleXOne || !scaleYOne) {
+    if (!r.empty()) {
+      r += ' ';
+    }
+    r += "scale(" + CssFloatToString(components.scaleX) + ", " +
+         CssFloatToString(components.scaleY) + ")";
+  }
+  return r;
+}
+
 std::string MatrixTransformToCSS(const Matrix& m) {
   // Decompose into simpler CSS transform functions when possible.
   bool hasTranslate = !FloatNearlyZero(m.tx) || !FloatNearlyZero(m.ty);
@@ -496,7 +529,12 @@ std::string MatrixTransformToCSS(const Matrix& m) {
     }
   }
 
-  // Fallback: full matrix().
+  // Fallback: decompose into the translate / rotate / skew / scale order the animated matrix
+  // channel uses, so the authored components stay readable instead of one opaque matrix.
+  auto decomposed = DecomposeMatrixToCSS(m);
+  if (!decomposed.empty()) {
+    return decomposed;
+  }
   return "matrix(" + CssFloatToString(m.a) + ',' + CssFloatToString(m.b) + ',' +
          CssFloatToString(m.c) + ',' + CssFloatToString(m.d) + ',' + CssFloatToString(m.tx) + ',' +
          CssFloatToString(m.ty) + ')';
