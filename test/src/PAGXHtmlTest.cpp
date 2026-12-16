@@ -547,7 +547,11 @@ CLI_TEST(PAGXHtmlTest, LayerTransformMatrix3D) {
   auto html =
       LoadAndConvert(ProjectPath::Absolute("resources/pagx_to_html/layer_transform_matrix3d.pagx"));
   ASSERT_FALSE(html.empty());
-  EXPECT_NE(html.find("matrix3d("), std::string::npos);
+  // An invertible matrix3D is decomposed into CSS functions when recomposition verifies it.
+  // The decomposed values keep extra precision so the rendered result stays pixel-equivalent.
+  EXPECT_NE(html.find("rotateY(-15.0089"), std::string::npos);
+  EXPECT_NE(html.find("scale3d(1.0001"), std::string::npos);
+  EXPECT_EQ(html.find("matrix3d("), std::string::npos);
   // Accept both Pretty class-rule ("transform-style: preserve-3d") and inlined
   // ("transform-style:preserve-3d") forms.
   EXPECT_TRUE(html.find("transform-style: preserve-3d") != std::string::npos ||
@@ -568,7 +572,7 @@ CLI_TEST(PAGXHtmlTest, LayerStaticZUsesMatrix3DTransform) {
 
   auto html = ConvertToHTML(doc);
   ASSERT_FALSE(html.empty());
-  EXPECT_NE(html.find("matrix3d(1,0,0,0,0,1,0,0,0,0,1,0,0,0,30,1)"), std::string::npos);
+  EXPECT_NE(html.find("transform:translate3d(0, 0, 30px)"), std::string::npos);
 }
 
 CLI_TEST(PAGXHtmlTest, LayerTransformComponentsUseMatrix3DTransform) {
@@ -587,7 +591,7 @@ CLI_TEST(PAGXHtmlTest, LayerTransformComponentsUseMatrix3DTransform) {
 
   auto html = ConvertToHTML(doc);
   ASSERT_FALSE(html.empty());
-  EXPECT_NE(html.find("matrix3d(2,0,0,0,0,3,0,0,0,0,1,0,10,0,0,1)"), std::string::npos);
+  EXPECT_NE(html.find("transform:translate3d(10px, 0, 0) scale(2, 3)"), std::string::npos);
   EXPECT_EQ(html.find("left:10px"), std::string::npos);
 }
 
@@ -691,9 +695,9 @@ CLI_TEST(PAGXHtmlTest, LayerMatrix3DOverridesAuthoredXYAndKeepsLayoutPosition) {
 
   auto authoredDoc = MakeMatrix3DPositionDocument(false);
   auto authoredHtml = ConvertToHTML(authoredDoc, options);
-  auto authoredTag = FindTagContaining(authoredHtml, "matrix3d(");
+  auto authoredTag = FindTagContaining(authoredHtml, "id=\"matrix3DLayer\"");
   ASSERT_FALSE(authoredTag.empty());
-  EXPECT_NE(authoredTag.find("matrix3d(1,0,0,0,0,1,0,0,0,0,1,0,10,20,0,1)"), std::string::npos);
+  EXPECT_NE(authoredTag.find("transform:translate3d(10px, 20px, 0)"), std::string::npos);
   EXPECT_EQ(authoredTag.find("translate("), std::string::npos);
   EXPECT_EQ(authoredHtml.find("left:50px"), std::string::npos);
   EXPECT_EQ(authoredHtml.find("left: 50px"), std::string::npos);
@@ -702,7 +706,7 @@ CLI_TEST(PAGXHtmlTest, LayerMatrix3DOverridesAuthoredXYAndKeepsLayoutPosition) {
 
   auto constrainedDoc = MakeMatrix3DPositionDocument(true);
   auto constrainedHtml = ConvertToHTML(constrainedDoc, options);
-  auto constrainedTag = FindTagContaining(constrainedHtml, "matrix3d(");
+  auto constrainedTag = FindTagContaining(constrainedHtml, "id=\"matrix3DLayer\"");
   ASSERT_FALSE(constrainedTag.empty());
   EXPECT_NE(constrainedTag.find("left:5px"), std::string::npos);
   EXPECT_NE(constrainedTag.find("top:7px"), std::string::npos);
@@ -737,11 +741,11 @@ CLI_TEST(PAGXHtmlTest, FlexMatrix3DKeepsFlowSlotWithoutAddingSlotToTransform) {
   doc->layers.push_back(parent);
 
   auto html = ConvertToHTML(doc, options);
-  auto tag = FindTagContaining(html, "matrix3d(");
+  auto tag = FindTagContaining(html, "id=\"flexMatrix3D\"");
   ASSERT_FALSE(tag.empty());
   EXPECT_EQ(tag.find("left:"), std::string::npos);
   EXPECT_EQ(tag.find("top:"), std::string::npos);
-  EXPECT_NE(tag.find("matrix3d(1,0,0,0,0,1,0,0,0,0,1,0,10,20,0,1)"), std::string::npos);
+  EXPECT_NE(tag.find("transform:translate3d(10px, 20px, 0)"), std::string::npos);
   auto layoutPosition = layer->layoutPosition();
   EXPECT_FLOAT_EQ(layoutPosition.x, 20);
   EXPECT_FLOAT_EQ(layoutPosition.y, 0);
@@ -794,7 +798,7 @@ CLI_TEST(PAGXHtmlTest, LayerTransformPriority) {
   EXPECT_EQ(html.find("top:999px"), std::string::npos);
   EXPECT_EQ(html.find("top: 999px"), std::string::npos);
   EXPECT_NE(matrixTag.find("translate(10px,10px)"), std::string::npos);
-  EXPECT_NE(matrix3DTag.find("matrix3d(1,0,0,0,0,1,0,0,0,0,1,0,30,40,0,1)"), std::string::npos);
+  EXPECT_NE(matrix3DTag.find("transform:translate3d(30px, 40px, 0)"), std::string::npos);
   EXPECT_EQ(html.find("translate(40px,50px)"), std::string::npos);
   EXPECT_EQ(matrix3DTag.find("left:999px"), std::string::npos);
   EXPECT_EQ(matrix3DTag.find("top:999px"), std::string::npos);
@@ -7858,8 +7862,8 @@ CLI_TEST(PAGXHtmlTest, AnimationLayerMatrix3DChannelValue) {
   auto last = KeyframeStopOf(html, "id=\"matrix3DBox\"", "100%");
   ASSERT_FALSE(first.empty()) << html;
   ASSERT_FALSE(last.empty()) << html;
-  EXPECT_NE(first.find("translate3d(120px, 60px, 0px)"), std::string::npos) << first;
-  EXPECT_NE(last.find("translate3d(120px, 60px, 0px)"), std::string::npos) << last;
+  EXPECT_NE(first.find("translate3d(120px, 60px, 0)"), std::string::npos) << first;
+  EXPECT_NE(last.find("translate3d(120px, 60px, 0)"), std::string::npos) << last;
   EXPECT_NE(last.find("rotateY("), std::string::npos) << last;
   EXPECT_EQ(first.find("rotateY("), std::string::npos) << first;
   EXPECT_NE(first, last);
@@ -7903,7 +7907,7 @@ CLI_TEST(PAGXHtmlTest, AnimationMatrix3DChannelEmitsPerspectiveAndScale3D) {
       <Animation id="scale3d" duration="60" frameRate="60" loop="once">
         <Object target="scaledBox">
           <Channel name="matrix3D" type="matrix3D">
-            <Key time="0" value="1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1" interpolation="linear"/>
+            <Key time="0" value="1,0,0,0,0,1,0,0,0,0,1,-0.0025,0,0,0,1" interpolation="linear"/>
             <Key time="60" value="2,0,0,0,0,3,0,0,0,0,4,-0.01,0,0,0,1"/>
           </Channel>
         </Object>
@@ -7919,6 +7923,34 @@ CLI_TEST(PAGXHtmlTest, AnimationMatrix3DChannelEmitsPerspectiveAndScale3D) {
   ASSERT_FALSE(rule.empty()) << html;
   EXPECT_EQ(rule.find("matrix3d("), std::string::npos) << rule;
   EXPECT_NE(rule.find("perspective(400px) scale3d(2, 3, 4)"), std::string::npos) << rule;
+}
+
+CLI_TEST(PAGXHtmlTest, AnimationMatrix3DChannelVaryingPerspectiveFallsBackToMatrix3D) {
+  const char* xml = R"(<pagx width="320" height="200">
+    <Layer id="scaledBox" x="120" y="60" width="80" height="80">
+      <Path data="M 8,12 L 72,34 L 24,72 Z"/>
+      <Fill color="#4F46E5"/>
+    </Layer>
+    <Animations>
+      <Animation id="scale3d" duration="60" frameRate="60" loop="once">
+        <Object target="scaledBox">
+          <Channel name="matrix3D" type="matrix3D">
+            <Key time="0" value="1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1" interpolation="linear"/>
+            <Key time="60" value="2,0,0,0,0,3,0,0,0,0,4,-0.01,0,0,0,1"/>
+          </Channel>
+        </Object>
+      </Animation>
+    </Animations>
+  </pagx>)";
+
+  pagx::HTMLExportOptions options;
+  options.extractStyleSheet = false;
+  auto html = LoadXMLAndConvert(xml, options);
+  ASSERT_FALSE(html.empty());
+  auto rule = KeyframesRuleNamed(html, "pagx_scaledBox_0");
+  ASSERT_FALSE(rule.empty()) << html;
+  EXPECT_NE(rule.find("matrix3d("), std::string::npos) << rule;
+  EXPECT_EQ(rule.find("perspective("), std::string::npos) << rule;
 }
 
 CLI_TEST(PAGXHtmlTest, AnimationMatrix3DChannelKeepsRotationAngleContinuous) {
@@ -7974,6 +8006,95 @@ CLI_TEST(PAGXHtmlTest, AnimationMatrix3DChannelUnsupportedShearFallsBackToMatrix
   auto rule = KeyframesRuleNamed(html, "pagx_shearBox_0");
   ASSERT_FALSE(rule.empty()) << html;
   EXPECT_NE(rule.find("matrix3d("), std::string::npos) << rule;
+}
+
+// A composite rotation interpolates each Euler axis independently in CSS while the runtime slerps
+// the quaternion, so the mid-path would drift unless the channel keeps the raw matrix.
+CLI_TEST(PAGXHtmlTest, AnimationMatrix3DChannelCompositeRotationFallsBackToMatrix3D) {
+  const char* xml = R"(<pagx width="320" height="200">
+    <Layer id="mixedBox" x="120" y="60" width="80" height="80">
+      <Path data="M 8,12 L 72,34 L 24,72 Z"/>
+      <Fill color="#4F46E5"/>
+    </Layer>
+    <Animations>
+      <Animation id="mixed" duration="60" frameRate="60" loop="once">
+        <Object target="mixedBox">
+          <Channel name="matrix3D" type="matrix3D">
+            <Key time="0" value="0.965925813,0,-0.258819044,0,0.0669872984,0.965925813,0.25,0,0.25,-0.258819044,0.933012724,0,0,0,0,1" interpolation="linear"/>
+            <Key time="60" value="0.258819044,0,-0.965925813,0,0.933012724,-0.258819044,0.25,0,-0.25,-0.965925813,-0.0669872984,0,0,0,0,1"/>
+          </Channel>
+        </Object>
+      </Animation>
+    </Animations>
+  </pagx>)";
+
+  pagx::HTMLExportOptions options;
+  options.extractStyleSheet = false;
+  auto html = LoadXMLAndConvert(xml, options);
+  ASSERT_FALSE(html.empty());
+  auto rule = KeyframesRuleNamed(html, "pagx_mixedBox_0");
+  ASSERT_FALSE(rule.empty()) << html;
+  EXPECT_NE(rule.find("matrix3d("), std::string::npos) << rule;
+  EXPECT_EQ(rule.find("rotateX("), std::string::npos) << rule;
+}
+
+// Negating the whole matrix is projectively equivalent to the identity but its raw values differ,
+// so decomposition must not silently normalize it to a plain identity function list.
+CLI_TEST(PAGXHtmlTest, AnimationMatrix3DChannelNegativeHomogeneousFallsBackToMatrix3D) {
+  const char* xml = R"(<pagx width="320" height="200">
+    <Layer id="negativeBox" x="120" y="60" width="80" height="80">
+      <Path data="M 8,12 L 72,34 L 24,72 Z"/>
+      <Fill color="#4F46E5"/>
+    </Layer>
+    <Animations>
+      <Animation id="negative" duration="60" frameRate="60" loop="once">
+        <Object target="negativeBox">
+          <Channel name="matrix3D" type="matrix3D">
+            <Key time="0" value="1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1" interpolation="linear"/>
+            <Key time="60" value="-1,0,0,0,0,-1,0,0,0,0,-1,0,0,0,0,-1"/>
+          </Channel>
+        </Object>
+      </Animation>
+    </Animations>
+  </pagx>)";
+
+  pagx::HTMLExportOptions options;
+  options.extractStyleSheet = false;
+  auto html = LoadXMLAndConvert(xml, options);
+  ASSERT_FALSE(html.empty());
+  auto rule = KeyframesRuleNamed(html, "pagx_negativeBox_0");
+  ASSERT_FALSE(rule.empty()) << html;
+  EXPECT_NE(rule.find("matrix3d("), std::string::npos) << rule;
+}
+
+// A perspective distance below 1px is clamped by browsers, so it cannot be spelled with a
+// perspective() function even though the matrix itself decomposes cleanly.
+CLI_TEST(PAGXHtmlTest, AnimationMatrix3DChannelShortPerspectiveFallsBackToMatrix3D) {
+  const char* xml = R"(<pagx width="320" height="200">
+    <Layer id="shortBox" x="120" y="60" width="80" height="80">
+      <Path data="M 8,12 L 72,34 L 24,72 Z"/>
+      <Fill color="#4F46E5"/>
+    </Layer>
+    <Animations>
+      <Animation id="short" duration="60" frameRate="60" loop="once">
+        <Object target="shortBox">
+          <Channel name="matrix3D" type="matrix3D">
+            <Key time="0" value="1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1" interpolation="linear"/>
+            <Key time="60" value="1,0,0,0,0,1,0,0,0,0,1,-2,0,0,0,1"/>
+          </Channel>
+        </Object>
+      </Animation>
+    </Animations>
+  </pagx>)";
+
+  pagx::HTMLExportOptions options;
+  options.extractStyleSheet = false;
+  auto html = LoadXMLAndConvert(xml, options);
+  ASSERT_FALSE(html.empty());
+  auto rule = KeyframesRuleNamed(html, "pagx_shortBox_0");
+  ASSERT_FALSE(rule.empty()) << html;
+  EXPECT_NE(rule.find("matrix3d("), std::string::npos) << rule;
+  EXPECT_EQ(rule.find("perspective("), std::string::npos) << rule;
 }
 
 // RoundCorner radius rounds the geometry in place, so a CSS equivalent has to rebuild the path:
@@ -8376,6 +8497,48 @@ CLI_TEST(PAGXHtmlTest, AnimationLayerDualAxisSkewEmitsSkewFunction) {
   EXPECT_NEAR(matrix[3], 1.0, 1e-5);
 }
 
+// A frame where one skew axis is zero but its channel is still active must keep both angles in a
+// single skew() function; emitting skewX(0deg) alone would drop the other axis entirely.
+CLI_TEST(PAGXHtmlTest, AnimationDualAxisSkewKeepsZeroAxisInSkewFunction) {
+  const char* xml = R"(<pagx width="320" height="200">
+    <Layer id="shearBox" x="60" y="60" width="80" height="80">
+      <Path data="M 8,12 L 72,34 L 24,72 Z"/>
+      <Fill color="#4F46E5"/>
+    </Layer>
+    <Animations>
+      <Animation id="shear" duration="60" frameRate="60" loop="once">
+        <Object target="shearBox">
+          <Channel name="skew.x" type="float">
+            <Key time="0" value="0" interpolation="linear"/>
+            <Key time="60" value="10"/>
+          </Channel>
+          <Channel name="skew.y" type="float">
+            <Key time="0" value="20" interpolation="linear"/>
+            <Key time="60" value="25"/>
+          </Channel>
+        </Object>
+      </Animation>
+    </Animations>
+  </pagx>)";
+
+  pagx::HTMLExportOptions options;
+  options.extractStyleSheet = false;
+  auto html = LoadXMLAndConvert(xml, options);
+  ASSERT_FALSE(html.empty());
+  auto tag = FindTagContaining(html, "id=\"shearBox\"");
+  ASSERT_FALSE(tag.empty());
+  auto rule = KeyframesRuleNamed(html, AnimationNameOfTag(tag));
+  ASSERT_FALSE(rule.empty()) << html;
+  EXPECT_NE(rule.find("skew(0deg, 20deg)"), std::string::npos) << rule;
+  EXPECT_NE(rule.find("skew(10deg, 25deg)"), std::string::npos) << rule;
+
+  auto first = KeyframeStopOf(html, "id=\"shearBox\"", "0%");
+  ASSERT_FALSE(first.empty()) << html;
+  auto matrix = ParseCssTransformMatrix(CssValueOf(first, "transform"));
+  constexpr double kDegToRad = 3.14159265358979323846 / 180.0;
+  EXPECT_NEAR(matrix[1], std::tan(20.0 * kDegToRad), 1e-4);
+}
+
 CLI_TEST(PAGXHtmlTest, StaticMatrixFallbackDecomposesToFunctions) {
   const char* xml = R"(<pagx width="300" height="200">
     <Layer id="rotScale" x="0" y="0" width="100" height="100"
@@ -8413,6 +8576,42 @@ CLI_TEST(PAGXHtmlTest, StaticMatrixFallbackDecomposesToFunctions) {
   EXPECT_EQ(html.find("transform:matrix("), std::string::npos) << html;
 }
 
+// Decomposition drops the shear column of a rank-one matrix and amplifies the rounding error of
+// near-singular or heavy-shear matrices, so the rounded function list no longer reproduces the
+// authored matrix and the writer must keep matrix().
+CLI_TEST(PAGXHtmlTest, StaticLossyMatrixDecompositionFallsBackToMatrix) {
+  const char* xml = R"(<pagx width="300" height="200">
+    <Layer id="rankOne" x="0" y="0" width="80" height="80" matrix="1,0,2,0,0,0">
+      <Rectangle position="40,40" size="80,80"/>
+      <Fill color="#FF0000"/>
+    </Layer>
+    <Layer id="nearSingular" x="80" y="0" width="80" height="80" matrix="1,0,2,0.0001,0,0">
+      <Rectangle position="40,40" size="80,80"/>
+      <Fill color="#00FF00"/>
+    </Layer>
+    <Layer id="amplifiedShear" x="160" y="0" width="80" height="80" matrix="1,0,0.2,1000,0,0">
+      <Rectangle position="40,40" size="80,80"/>
+      <Fill color="#0000FF"/>
+    </Layer>
+  </pagx>)";
+
+  pagx::HTMLExportOptions options;
+  options.extractStyleSheet = false;
+  auto html = LoadXMLAndConvert(xml, options, false);
+  ASSERT_FALSE(html.empty());
+  auto rankOneTag = FindTagContaining(html, "id=\"rankOne\"");
+  auto nearSingularTag = FindTagContaining(html, "id=\"nearSingular\"");
+  auto amplifiedShearTag = FindTagContaining(html, "id=\"amplifiedShear\"");
+  ASSERT_FALSE(rankOneTag.empty()) << html;
+  ASSERT_FALSE(nearSingularTag.empty()) << html;
+  ASSERT_FALSE(amplifiedShearTag.empty()) << html;
+  EXPECT_NE(rankOneTag.find("transform:matrix(1,0,2,0,0,0)"), std::string::npos) << rankOneTag;
+  EXPECT_NE(nearSingularTag.find("transform:matrix(1,0,2,0.0001,0,0)"), std::string::npos)
+      << nearSingularTag;
+  EXPECT_NE(amplifiedShearTag.find("transform:matrix(1,0,0.2,1000,0,0)"), std::string::npos)
+      << amplifiedShearTag;
+}
+
 CLI_TEST(PAGXHtmlTest, StaticRepeaterCopyMatrixDecomposesToFunctions) {
   const char* xml = R"(<pagx width="200" height="200">
     <Layer id="repLayer" width="200" height="200">
@@ -8429,6 +8628,24 @@ CLI_TEST(PAGXHtmlTest, StaticRepeaterCopyMatrixDecomposesToFunctions) {
   EXPECT_NE(html.find("transform:translate(60px, 0) rotate(30deg) scale(2, 1)"), std::string::npos)
       << html;
   EXPECT_EQ(html.find("transform:matrix("), std::string::npos) << html;
+}
+
+CLI_TEST(PAGXHtmlTest, StaticMatrix3DShortPerspectiveFallsBackToMatrix3D) {
+  const char* xml = R"(<pagx width="120" height="120">
+    <Layer id="shortPerspective" width="80" height="80" matrix3D="1,0,0,0,0,1,0,0,0,0,1,-2,0,0,0,1">
+      <Rectangle position="40,40" size="80,80"/>
+      <Fill color="#4F46E5"/>
+    </Layer>
+  </pagx>)";
+
+  pagx::HTMLExportOptions options;
+  options.extractStyleSheet = false;
+  auto html = LoadXMLAndConvert(xml, options, false);
+  ASSERT_FALSE(html.empty());
+  auto tag = FindTagContaining(html, "id=\"shortPerspective\"");
+  ASSERT_FALSE(tag.empty()) << html;
+  EXPECT_NE(tag.find("transform:matrix3d(1,0,0,0,0,1,0,0,0,0,1,-2,0,0,0,1)"), std::string::npos)
+      << tag;
 }
 
 // Repeated timestamps encode an instantaneous jump: the first key is the value just before the
@@ -10863,14 +11080,17 @@ CLI_TEST(PAGXHtmlTest, AnimationMatrix3DOnAnchoredLayerIsExported) {
   ASSERT_FALSE(rule.empty()) << html;
   EXPECT_EQ(rule.find("matrix3d("), std::string::npos) << rule;
   EXPECT_NE(rule.find("rotateY("), std::string::npos) << rule;
-  // At 100% the affine part is a 60 degree turn about Y, and the anchor conjugates its translation:
-  // the authored (120,60,0) becomes (140,60,34.641). Asserting the authored value instead would pass
-  // with or without the anchor, since the identity linear part leaves the translation untouched.
+  // The anchored matrix is the three-part list: translate(original + anchor), rotation, then
+  // translate(-anchor). At 100% the authored (120,60,0) plus anchor (40,40,0) gives the lead
+  // (160,100,0), and the trailing translate conjugates the 60 degree turn about Y. Asserting only
+  // the authored value would pass with or without the anchor, since the identity linear part
+  // leaves the translation untouched.
   auto endStop = rule.find("100% {");
   ASSERT_NE(endStop, std::string::npos) << rule;
   auto endStopDecls = rule.substr(endStop, rule.find('}', endStop) - endStop);
-  EXPECT_NE(endStopDecls.find("translate3d(140px, 60px, 34.64px)"), std::string::npos)
+  EXPECT_NE(endStopDecls.find("translate3d(160px, 100px, 0) rotateY("), std::string::npos)
       << endStopDecls;
+  EXPECT_NE(endStopDecls.find("translate3d(-40px, -40px, 0)"), std::string::npos) << endStopDecls;
 }
 
 // `none` means "hold", exactly like `hold`, so a `none` key must not force its own stepped rule onto

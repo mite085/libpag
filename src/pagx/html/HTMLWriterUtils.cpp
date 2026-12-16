@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -427,34 +428,109 @@ std::string MatrixToCSS(const Matrix& m) {
   return r;
 }
 
+// Matrix3D values need more precision than the four decimals CssFloatToString keeps: the projection
+// row of a perspective distance d holds -1/d, which rounds to 0 for d >= 40000 and silently drops
+// the perspective in the browser. The decomposed 3D component values use the same precision so the
+// emitted functions recompose to the source matrix closely enough for pixel-equivalent rendering.
+static std::string Matrix3DValueToString(float value) {
+  if (!std::isfinite(value)) {
+    return "0";
+  }
+  char buffer[32] = {};
+  std::snprintf(buffer, sizeof(buffer), "%.9g", value);
+  return buffer;
+}
+
+static std::string CSSFloatText(float value, float* emitted) {
+  auto text = CssFloatToString(value);
+  *emitted = static_cast<float>(std::strtod(text.c_str(), nullptr));
+  return text;
+}
+
+static std::string CSSDoubleText(double value, double* emitted) {
+  auto text = Matrix3DValueToString(static_cast<float>(value));
+  *emitted = std::strtod(text.c_str(), nullptr);
+  return text;
+}
+
+static std::string CSSLengthText(double value, double* emitted) {
+  auto text = CSSDoubleText(value, emitted);
+  if (*emitted == 0.0) {
+    return "0";
+  }
+  return text + "px";
+}
+
+static bool CSSNumberMatches(float actual, float expected) {
+  const float scale = std::max(1.0f, std::max(std::abs(actual), std::abs(expected)));
+  return std::abs(actual - expected) <= 1.0e-5f * scale;
+}
+
+static bool ScaleNearlyEqual(float first, float second) {
+  const float scale = std::max(1.0f, std::max(std::abs(first), std::abs(second)));
+  return std::abs(first - second) <= 1.0e-6f * scale;
+}
+
+static void AppendCSSFunction(std::string& css, const std::string& function) {
+  if (!css.empty()) {
+    css += ' ';
+  }
+  css += function;
+}
+
+static void TranslateMatrix3D(Matrix3D* matrix, const double translation[3]) {
+  for (int row = 0; row < 4; ++row) {
+    const int column3 = 12 + row;
+    matrix->values[column3] += matrix->values[row] * static_cast<float>(translation[0]) +
+                               matrix->values[4 + row] * static_cast<float>(translation[1]) +
+                               matrix->values[8 + row] * static_cast<float>(translation[2]);
+  }
+}
+
 std::string DecomposeMatrixToCSS(const Matrix& m) {
   auto components = DecomposeAffine(m.a, m.b, m.c, m.d, m.tx, m.ty);
   const float degrees = components.rotation * 180.0f / static_cast<float>(M_PI);
   const float skewDegrees = components.skew * 180.0f / static_cast<float>(M_PI);
-  std::string r;
-  if (!FloatNearlyZero(m.tx) || !FloatNearlyZero(m.ty)) {
-    r += "translate(" + CssFloatToString(m.tx) + "px, " + CssFloatToString(m.ty) + "px)";
-  }
-  if (!FloatNearlyZero(degrees)) {
-    if (!r.empty()) {
-      r += ' ';
-    }
-    r += "rotate(" + CssFloatToString(degrees) + "deg)";
-  }
-  if (!FloatNearlyZero(components.skew)) {
-    if (!r.empty()) {
-      r += ' ';
-    }
-    r += "skewX(" + CssFloatToString(skewDegrees) + "deg)";
-  }
+  const bool hasTranslate = !FloatNearlyZero(m.tx) || !FloatNearlyZero(m.ty);
+  const bool hasRotation = !FloatNearlyZero(degrees);
+  const bool hasSkew = !FloatNearlyZero(components.skew);
   const bool scaleXOne = FloatNearlyZero(components.scaleX - 1.0f);
   const bool scaleYOne = FloatNearlyZero(components.scaleY - 1.0f);
-  if (!scaleXOne || !scaleYOne) {
-    if (!r.empty()) {
-      r += ' ';
-    }
-    r += "scale(" + CssFloatToString(components.scaleX) + ", " +
-         CssFloatToString(components.scaleY) + ")";
+  const bool hasScale = !scaleXOne || !scaleYOne;
+
+  DecomposedMatrix emitted = {};
+  std::string r;
+  if (hasTranslate) {
+    AppendCSSFunction(r, "translate(" + CSSFloatText(m.tx, &emitted.translateX) + "px, " +
+                             CSSFloatText(m.ty, &emitted.translateY) + "px)");
+  }
+  if (hasRotation) {
+    float emittedDegrees = 0.0f;
+    AppendCSSFunction(r, "rotate(" + CSSFloatText(degrees, &emittedDegrees) + "deg)");
+    emitted.rotation = emittedDegrees * static_cast<float>(M_PI) / 180.0f;
+  }
+  if (hasSkew) {
+    float emittedSkew = 0.0f;
+    AppendCSSFunction(r, "skewX(" + CSSFloatText(skewDegrees, &emittedSkew) + "deg)");
+    emitted.skew = emittedSkew * static_cast<float>(M_PI) / 180.0f;
+  }
+  if (hasScale) {
+    AppendCSSFunction(r, "scale(" + CSSFloatText(components.scaleX, &emitted.scaleX) + ", " +
+                             CSSFloatText(components.scaleY, &emitted.scaleY) + ")");
+  } else {
+    emitted.scaleX = 1.0f;
+    emitted.scaleY = 1.0f;
+  }
+  float ra = 1.0f;
+  float rb = 0.0f;
+  float rc = 0.0f;
+  float rd = 1.0f;
+  float rtx = 0.0f;
+  float rty = 0.0f;
+  RecomposeAffine(emitted, &ra, &rb, &rc, &rd, &rtx, &rty);
+  if (!CSSNumberMatches(ra, m.a) || !CSSNumberMatches(rb, m.b) || !CSSNumberMatches(rc, m.c) ||
+      !CSSNumberMatches(rd, m.d) || !CSSNumberMatches(rtx, m.tx) || !CSSNumberMatches(rty, m.ty)) {
+    return MatrixToCSS(m);
   }
   return r;
 }
@@ -540,18 +616,6 @@ std::string MatrixTransformToCSS(const Matrix& m) {
          CssFloatToString(m.ty) + ')';
 }
 
-// Matrix3D values need more precision than the four decimals CssFloatToString keeps: the projection
-// row of a perspective distance d holds -1/d, which rounds to 0 for d >= 40000 and silently drops
-// the perspective in the browser.
-static std::string Matrix3DValueToString(float value) {
-  if (!std::isfinite(value)) {
-    return "0";
-  }
-  char buffer[32] = {};
-  std::snprintf(buffer, sizeof(buffer), "%.9g", value);
-  return buffer;
-}
-
 std::string Matrix3DToCSS(const Matrix3D& m) {
   std::string r = "matrix3d(";
   for (int i = 0; i < 16; i++) {
@@ -562,6 +626,143 @@ std::string Matrix3DToCSS(const Matrix3D& m) {
   }
   r += ')';
   return r;
+}
+
+bool BuildMatrix3DFunctionsCSS(const Matrix3DComponents& components, const float rotationDegrees[3],
+                               const Point& anchor, float anchorZ, const Matrix3D& target,
+                               std::string* css) {
+  if (css == nullptr) {
+    return false;
+  }
+  if (!FloatNearlyZero(static_cast<float>(components.skew[1]))) {
+    return false;
+  }
+  for (int i = 0; i < 3; ++i) {
+    if (!std::isfinite(components.translate[i]) || !std::isfinite(components.scale[i]) ||
+        !std::isfinite(rotationDegrees[i])) {
+      return false;
+    }
+  }
+  if (!std::isfinite(components.skew[0]) || !std::isfinite(components.skew[1]) ||
+      !std::isfinite(components.perspective) || components.perspective < 0 ||
+      !std::isfinite(anchor.x) || !std::isfinite(anchor.y) || !std::isfinite(anchorZ)) {
+    return false;
+  }
+  const float perspective = static_cast<float>(components.perspective);
+  const float skewX = static_cast<float>(components.skew[0]);
+  const float scaleX = static_cast<float>(components.scale[0]);
+  const float scaleY = static_cast<float>(components.scale[1]);
+  const float scaleZ = static_cast<float>(components.scale[2]);
+  const bool scaleZIsOne = ScaleNearlyEqual(scaleZ, 1.0f);
+  const bool scaleIsIdentity =
+      ScaleNearlyEqual(scaleX, 1.0f) && ScaleNearlyEqual(scaleY, 1.0f) && scaleZIsOne;
+
+  Matrix3DComponents emitted = {};
+  std::string result;
+  if (!FloatNearlyZero(perspective)) {
+    double emittedPerspective = 0.0;
+    auto text = CSSDoubleText(perspective, &emittedPerspective);
+    // Chromium clamps perspective() distances below 1px to 1px, so a smaller distance cannot be
+    // spelled as a function list that matches the source matrix.
+    if (emittedPerspective > 0.0f && emittedPerspective < 1.0f) {
+      return false;
+    }
+    emitted.perspective = emittedPerspective;
+    AppendCSSFunction(result, "perspective(" + text + "px)");
+  }
+  const float leadX = static_cast<float>(components.translate[0]) + anchor.x;
+  const float leadY = static_cast<float>(components.translate[1]) + anchor.y;
+  const float leadZ = static_cast<float>(components.translate[2]) + anchorZ;
+  if (!FloatNearlyZero(leadX) || !FloatNearlyZero(leadY) || !FloatNearlyZero(leadZ)) {
+    auto textX = CSSLengthText(leadX, &emitted.translate[0]);
+    auto textY = CSSLengthText(leadY, &emitted.translate[1]);
+    auto textZ = CSSLengthText(leadZ, &emitted.translate[2]);
+    AppendCSSFunction(result, "translate3d(" + textX + ", " + textY + ", " + textZ + ")");
+  }
+  static const int rotationOrder[3] = {2, 1, 0};
+  static const char* rotationNames[3] = {"rotateX", "rotateY", "rotateZ"};
+  for (int index = 0; index < 3; ++index) {
+    const int axis = rotationOrder[index];
+    const float angle = rotationDegrees[axis];
+    if (!FloatNearlyZero(angle)) {
+      double emittedAngle = 0.0;
+      auto text = CSSDoubleText(angle, &emittedAngle);
+      emitted.rotation[axis] = emittedAngle;
+      AppendCSSFunction(result, std::string(rotationNames[axis]) + "(" + text + "deg)");
+    }
+  }
+  if (!FloatNearlyZero(skewX)) {
+    double emittedSkew = 0.0;
+    auto text = CSSDoubleText(skewX, &emittedSkew);
+    emitted.skew[0] = emittedSkew;
+    AppendCSSFunction(result, "skewX(" + text + "deg)");
+  }
+  if (!scaleIsIdentity) {
+    if (scaleZIsOne) {
+      if (ScaleNearlyEqual(scaleX, scaleY)) {
+        double emittedScale = 0.0;
+        auto text = CSSDoubleText(scaleX, &emittedScale);
+        emitted.scale[0] = emittedScale;
+        emitted.scale[1] = emittedScale;
+        emitted.scale[2] = 1.0f;
+        AppendCSSFunction(result, "scale(" + text + ")");
+      } else {
+        auto textX = CSSDoubleText(scaleX, &emitted.scale[0]);
+        auto textY = CSSDoubleText(scaleY, &emitted.scale[1]);
+        emitted.scale[2] = 1.0f;
+        AppendCSSFunction(result, "scale(" + textX + ", " + textY + ")");
+      }
+    } else {
+      auto textX = CSSDoubleText(scaleX, &emitted.scale[0]);
+      auto textY = CSSDoubleText(scaleY, &emitted.scale[1]);
+      auto textZ = CSSDoubleText(scaleZ, &emitted.scale[2]);
+      AppendCSSFunction(result, "scale3d(" + textX + ", " + textY + ", " + textZ + ")");
+    }
+  } else {
+    emitted.scale[0] = 1.0f;
+    emitted.scale[1] = 1.0f;
+    emitted.scale[2] = 1.0f;
+  }
+  const bool hasAnchor = anchor.x != 0.0f || anchor.y != 0.0f || anchorZ != 0.0f;
+  double emittedTail[3] = {};
+  if (hasAnchor) {
+    auto textX = CSSLengthText(-anchor.x, &emittedTail[0]);
+    auto textY = CSSLengthText(-anchor.y, &emittedTail[1]);
+    auto textZ = CSSLengthText(-anchorZ, &emittedTail[2]);
+    AppendCSSFunction(result, "translate3d(" + textX + ", " + textY + ", " + textZ + ")");
+  }
+  Matrix3D composed = {};
+  if (!ComposeMatrix3DComponents(emitted, &composed)) {
+    return false;
+  }
+  if (hasAnchor) {
+    TranslateMatrix3D(&composed, emittedTail);
+  }
+  for (int i = 0; i < 16; ++i) {
+    if (!CSSNumberMatches(composed.values[i], target.values[i])) {
+      return false;
+    }
+  }
+  *css = result;
+  return true;
+}
+
+std::string Matrix3DTransformToCSS(const Matrix3D& m) {
+  Matrix3DComponents components = {};
+  if (!Matrix3DComponentsFromMatrix(m, &components)) {
+    return Matrix3DToCSS(m);
+  }
+  const float rotationDegrees[3] = {static_cast<float>(components.rotation[0]),
+                                    static_cast<float>(components.rotation[1]),
+                                    static_cast<float>(components.rotation[2])};
+  std::string css;
+  if (!BuildMatrix3DFunctionsCSS(components, rotationDegrees, Point{}, 0.0f, m, &css)) {
+    return Matrix3DToCSS(m);
+  }
+  if (css.empty()) {
+    return "translate3d(0, 0, 0)";
+  }
+  return css;
 }
 
 //==============================================================================
@@ -587,13 +788,14 @@ std::string LayerTransformCSS(const Layer* layer) {
   // Every branch applies the anchor pivot, so the exported CSS matches the renderer.
   // A non-finite matrix3D is ignored by the renderer, so it must not reach the CSS either.
   if (!layer->matrix3D.isIdentity() && IsFiniteMatrix3D(layer->matrix3D)) {
-    return Matrix3DToCSS(ApplyAnchorToMatrix(layer->matrix3D, layer->anchor, layer->anchorZ));
+    return Matrix3DTransformToCSS(
+        ApplyAnchorToMatrix(layer->matrix3D, layer->anchor, layer->anchorZ));
   }
   bool hasMatrix = !layer->matrix.isIdentity() && IsFiniteMatrix(layer->matrix);
   // Transform components compose with the complete authored x / y / z (the perspective applies
   // outside the translation), so the caller emits only the generated layout slot as left / top.
   if (!hasMatrix && HasLayerTransformComponents(layer)) {
-    return Matrix3DToCSS(BuildLayerTransform3DWithAnchor(layer));
+    return Matrix3DTransformToCSS(BuildLayerTransform3DWithAnchor(layer));
   }
   // Generated layout is emitted as the outer left/top slot. Keep authored x/y in the local
   // transform only on axes where layout supplied a separate position.
@@ -608,7 +810,7 @@ std::string LayerTransformCSS(const Layer* layer) {
   }
   if (layer->z != 0) {
     const auto lifted = LiftMatrixToMatrix3D(m, layer->z);
-    return Matrix3DToCSS(ApplyAnchorToMatrix(lifted, layer->anchor, layer->anchorZ));
+    return Matrix3DTransformToCSS(ApplyAnchorToMatrix(lifted, layer->anchor, layer->anchorZ));
   }
   // Lift to 3D so the pivot goes through the same code path as every other branch; a 2D layer has
   // an identity projection row, so only the translation column changes and it can be folded back.

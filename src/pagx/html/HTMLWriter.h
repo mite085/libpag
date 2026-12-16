@@ -75,6 +75,7 @@ class TextPath;
 class TrimPath;
 class DropShadowStyle;
 class InnerShadowStyle;
+struct Matrix3DComponents;
 
 // Kappa value for 90-degree bezier arc approximation: 4 * (sqrt(2) - 1) / 3
 inline constexpr float BEZIER_KAPPA = 0.5522847498307936f;
@@ -92,6 +93,10 @@ std::string MatrixToCSS(const Matrix& m);
 std::string MatrixTransformToCSS(const Matrix& m);
 std::string DecomposeMatrixToCSS(const Matrix& m);
 std::string Matrix3DToCSS(const Matrix3D& m);
+std::string Matrix3DTransformToCSS(const Matrix3D& m);
+bool BuildMatrix3DFunctionsCSS(const Matrix3DComponents& components, const float rotationDegrees[3],
+                               const Point& anchor, float anchorZ, const Matrix3D& target,
+                               std::string* css);
 const char* BlendModeToMixBlendMode(BlendMode mode);
 
 std::string LayerTransformCSS(const Layer* layer);
