@@ -122,7 +122,8 @@ void AppendPointPathCssAtFrame(const DomTargetBundle& bundle, const BundleChanne
 std::string EvaluateKeyframeCssDecls(const DomTargetBundle& bundle, const BundleChannelSet& chSet,
                                      const std::string& tagName, Frame t, bool& needsZeroOrigin,
                                      bool& movesExtent, const float* alphaOverride,
-                                     MatrixAngleState* matrixAngle) {
+                                     MatrixAngleState* matrixAngle,
+                                     Matrix3DAngleState* matrix3DAngle) {
   std::string decls;
   // A paused mount holds its first frame; every stop evaluates it, so a capture that drives
   // `currentTime` cannot advance the pose either.
@@ -141,7 +142,7 @@ std::string EvaluateKeyframeCssDecls(const DomTargetBundle& bundle, const Bundle
     // A stepped rule carries only its discrete property; pose and paint belong to the continuous one.
     return decls;
   }
-  EmitTransformCssAtFrame(bundle, chSet, t, decls, needsZeroOrigin, matrixAngle);
+  EmitTransformCssAtFrame(bundle, chSet, t, decls, needsZeroOrigin, matrixAngle, matrix3DAngle);
   EmitGeometryCssAtFrame(bundle, chSet, tagName, t, decls, needsZeroOrigin, movesExtent);
   AppendTrimCssAtFrame(chSet, t, decls);
   EmitPaintCssAtFrame(chSet, tagName, t, decls);
@@ -204,8 +205,8 @@ void AppendDuplicateAlphaLeftStop(const DomTargetBundle& bundle, const BundleCha
                                   const std::string& tagName, Frame t,
                                   const std::set<Frame>& stopTimes, const BundleTimingInfo& timing,
                                   float leftAlpha, const MatrixAngleState& matrixAngle,
-                                  bool& outNeedsZeroOrigin, bool& outMovesExtent,
-                                  std::string& stops) {
+                                  const Matrix3DAngleState& matrix3DAngle, bool& outNeedsZeroOrigin,
+                                  bool& outMovesExtent, std::string& stops) {
   auto previousTime = *std::prev(stopTimes.find(t));
   double delta = std::min(0.01, static_cast<double>(t - previousTime) * 0.25);
   double percent = (static_cast<double>(t - timing.bundleShiftFrames) - delta) * 100.0 /
@@ -215,8 +216,10 @@ void AppendDuplicateAlphaLeftStop(const DomTargetBundle& bundle, const BundleCha
   // The helper stop evaluates from a copy of the angle state: only the real stop at `t` continues
   // the main one, so the boundary cannot bend the pose it is splitting.
   MatrixAngleState helperAngle = matrixAngle;
-  auto beforeDecls = EvaluateKeyframeCssDecls(bundle, chSet, tagName, t, outNeedsZeroOrigin,
-                                              outMovesExtent, &leftAlpha, &helperAngle);
+  Matrix3DAngleState helper3DAngle = matrix3DAngle;
+  auto beforeDecls =
+      EvaluateKeyframeCssDecls(bundle, chSet, tagName, t, outNeedsZeroOrigin, outMovesExtent,
+                               &leftAlpha, &helperAngle, &helper3DAngle);
   AppendCssDecl(beforeDecls, "animation-timing-function", "steps(1, end)");
   stops += "  " + offset.str() + " { " + beforeDecls + "; }\n";
 }
@@ -224,9 +227,11 @@ void AppendDuplicateAlphaLeftStop(const DomTargetBundle& bundle, const BundleCha
 void AppendEvaluatedStop(const DomTargetBundle& bundle, const BundleChannelSet& chSet,
                          const std::string& tagName, Frame t, const BundleTimingInfo& timing,
                          bool& outNeedsZeroOrigin, bool& outMovesExtent,
-                         MatrixAngleState& matrixAngle, std::string& stops) {
-  std::string decls = EvaluateKeyframeCssDecls(bundle, chSet, tagName, t, outNeedsZeroOrigin,
-                                               outMovesExtent, nullptr, &matrixAngle);
+                         MatrixAngleState& matrixAngle, Matrix3DAngleState& matrix3DAngle,
+                         std::string& stops) {
+  std::string decls =
+      EvaluateKeyframeCssDecls(bundle, chSet, tagName, t, outNeedsZeroOrigin, outMovesExtent,
+                               nullptr, &matrixAngle, &matrix3DAngle);
   Frame relTime = (t >= timing.bundleShiftFrames) ? (t - timing.bundleShiftFrames) : 0;
   stops += "  " + FormatPercent(relTime, timing.effectiveDuration) + " { " + decls + "; }\n";
 }
@@ -337,16 +342,18 @@ std::string EmitBundleKeyframeStops(const DomTargetBundle& bundle, const BundleC
   // The stops are written in time order, so one state keeps a matrix channel's angle continuous
   // across them (see FormatDecomposedMatrixCss).
   MatrixAngleState matrixAngle = {};
+  Matrix3DAngleState matrix3DAngle = {};
   for (Frame t : stopTimes) {
     float leftAlpha = 0.0f;
     if (PlanDuplicateAlphaBoundary(chSet, t, timing.bundleShiftFrames,
                                    timing.bundleShiftFrames + timing.effectiveDuration,
                                    leftAlpha)) {
       AppendDuplicateAlphaLeftStop(bundle, chSet, tagName, t, stopTimes, timing, leftAlpha,
-                                   matrixAngle, outNeedsZeroOrigin, outMovesExtent, stops);
+                                   matrixAngle, matrix3DAngle, outNeedsZeroOrigin, outMovesExtent,
+                                   stops);
     }
     AppendEvaluatedStop(bundle, chSet, tagName, t, timing, outNeedsZeroOrigin, outMovesExtent,
-                        matrixAngle, stops);
+                        matrixAngle, matrix3DAngle, stops);
   }
   return stops;
 }

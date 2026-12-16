@@ -112,22 +112,7 @@ std::string FormatDecomposedMatrixCss(const Matrix& matrix, const Point& anchor,
                                       MatrixAngleState* angleState) {
   auto components = DecomposeAffine(matrix.a, matrix.b, matrix.c, matrix.d, matrix.tx, matrix.ty);
   static constexpr float RadiansToDegrees = 57.29577951308232f;
-  const float rawDegrees = components.rotation * RadiansToDegrees;
-  float degrees = rawDegrees;
-  if (angleState != nullptr) {
-    if (angleState->hasPrevious) {
-      float delta = rawDegrees - angleState->previousRawDegrees;
-      if (delta > 180.0f) {
-        delta -= 360.0f;
-      } else if (delta < -180.0f) {
-        delta += 360.0f;
-      }
-      degrees = angleState->previousDegrees + delta;
-    }
-    angleState->hasPrevious = true;
-    angleState->previousRawDegrees = rawDegrees;
-    angleState->previousDegrees = degrees;
-  }
+  const float degrees = UnwrapMatrixAngle(components.rotation * RadiansToDegrees, angleState);
   Point lead = pivot != nullptr ? *pivot : Point{components.translateX, components.translateY};
   Point tail = pivot != nullptr ? Point{-pivot->x, -pivot->y} : Point{0.0f, 0.0f};
   lead.x += anchor.x;
@@ -448,6 +433,25 @@ void EmitTransform2DCssAtFrame(const DomTargetBundle& bundle, const BundleChanne
 
 }  // namespace
 
+float UnwrapMatrixAngle(float rawDegrees, MatrixAngleState* angleState) {
+  float degrees = rawDegrees;
+  if (angleState != nullptr) {
+    if (angleState->hasPrevious) {
+      float delta = rawDegrees - angleState->previousRawDegrees;
+      if (delta > 180.0f) {
+        delta -= 360.0f;
+      } else if (delta < -180.0f) {
+        delta += 360.0f;
+      }
+      degrees = angleState->previousDegrees + delta;
+    }
+    angleState->hasPrevious = true;
+    angleState->previousRawDegrees = rawDegrees;
+    angleState->previousDegrees = degrees;
+  }
+  return degrees;
+}
+
 // The slot an animated translation is measured from: the layer's resolved position, or the authored
 // x/y when the layer owns a layout slot (with layout constraints left/top is the slot while the
 // static transform already carries the authored x/y, so subtracting the resolved position would
@@ -469,7 +473,7 @@ Point TranslationBase(const Layer* hostLayer) {
 
 void EmitTransformCssAtFrame(const DomTargetBundle& bundle, const BundleChannelSet& chSet, Frame t,
                              std::string& decls, bool& needsZeroOrigin,
-                             MatrixAngleState* matrixAngle) {
+                             MatrixAngleState* matrixAngle, Matrix3DAngleState* matrix3DAngle) {
   if ((chSet.textAnchorXCh != nullptr || chSet.textAnchorYCh != nullptr) && bundle.hasTextOrigin &&
       bundle.primaryHost != nullptr && bundle.primaryHost->nodeType() == NodeType::Text) {
     // Text.x / Text.y feed the layout anchor, so the tag keeps its position:absolute placement and
@@ -506,12 +510,12 @@ void EmitTransformCssAtFrame(const DomTargetBundle& bundle, const BundleChannelS
   // measured: a layer with matrix3D and a rotation channel exported a pure spin).
   if (hostLayer != nullptr && !hostLayer->matrix3D.isIdentity() &&
       chSet.layerMatrix3DCh == nullptr) {
-    EmitStaticMatrix3DCssAtFrame(*hostLayer, decls);
+    EmitStaticMatrix3DCssAtFrame(*hostLayer, decls, matrix3DAngle);
     needsZeroOrigin = true;
     return;
   }
   if (has3DChannel && hostLayer != nullptr) {
-    EmitTransform3DCssAtFrame(bundle, chSet, hostLayer, t, decls, needsZeroOrigin);
+    EmitTransform3DCssAtFrame(bundle, chSet, hostLayer, t, decls, needsZeroOrigin, matrix3DAngle);
     return;
   }
   EmitTransform2DCssAtFrame(bundle, chSet, hostLayer, t, decls, needsZeroOrigin, matrixAngle);

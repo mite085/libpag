@@ -7825,7 +7825,8 @@ CLI_TEST(PAGXHtmlTest, AnimationLayer3DChannelsEmitMatrix3D) {
   }
 }
 
-// A matrix3D channel supplies the whole matrix per key; CSS takes the same column-major values.
+// A matrix3D channel supplies the whole matrix per key; the exporter decomposes it into the
+// translate / rotate / scale function list rather than writing one opaque matrix.
 CLI_TEST(PAGXHtmlTest, AnimationLayerMatrix3DChannelValue) {
   const char* xml = R"(<pagx width="320" height="200">
     <Layer id="matrix3DBox" x="120" y="60" width="80" height="80" perspective="400">
@@ -7852,12 +7853,127 @@ CLI_TEST(PAGXHtmlTest, AnimationLayerMatrix3DChannelValue) {
   ASSERT_FALSE(tag.empty());
   auto rule = KeyframesRuleNamed(html, AnimationNameOfTag(tag));
   ASSERT_FALSE(rule.empty()) << html;
-  EXPECT_NE(rule.find("matrix3d("), std::string::npos) << rule;
+  EXPECT_EQ(rule.find("matrix3d("), std::string::npos) << rule;
   auto first = KeyframeStopOf(html, "id=\"matrix3DBox\"", "0%");
   auto last = KeyframeStopOf(html, "id=\"matrix3DBox\"", "100%");
-  ASSERT_FALSE(first.empty());
-  ASSERT_FALSE(last.empty());
+  ASSERT_FALSE(first.empty()) << html;
+  ASSERT_FALSE(last.empty()) << html;
+  EXPECT_NE(first.find("translate3d(120px, 60px, 0px)"), std::string::npos) << first;
+  EXPECT_NE(last.find("translate3d(120px, 60px, 0px)"), std::string::npos) << last;
+  EXPECT_NE(last.find("rotateY("), std::string::npos) << last;
+  EXPECT_EQ(first.find("rotateY("), std::string::npos) << first;
   EXPECT_NE(first, last);
+}
+
+CLI_TEST(PAGXHtmlTest, AnimationMatrix3DChannelDecomposesToFunctions) {
+  const char* xml = R"(<pagx width="320" height="200">
+    <Layer id="turnBox" x="120" y="60" width="80" height="80">
+      <Path data="M 8,12 L 72,34 L 24,72 Z"/>
+      <Fill color="#4F46E5"/>
+    </Layer>
+    <Animations>
+      <Animation id="turn" duration="60" frameRate="60" loop="once">
+        <Object target="turnBox">
+          <Channel name="matrix3D" type="matrix3D">
+            <Key time="0" value="1,0,0,0,0,1,0,0,0,0,1,0,120,60,0,1" interpolation="linear"/>
+            <Key time="60" value="0.8660254,0,-0.5,0,0,1,0,0,0.5,0,0.8660254,0,120,60,0,1"/>
+          </Channel>
+        </Object>
+      </Animation>
+    </Animations>
+  </pagx>)";
+
+  pagx::HTMLExportOptions options;
+  options.extractStyleSheet = false;
+  auto html = LoadXMLAndConvert(xml, options);
+  ASSERT_FALSE(html.empty());
+  auto rule = KeyframesRuleNamed(html, "pagx_turnBox_0");
+  ASSERT_FALSE(rule.empty()) << html;
+  EXPECT_EQ(rule.find("matrix3d("), std::string::npos) << rule;
+  EXPECT_NE(rule.find("rotateY(30deg)"), std::string::npos) << rule;
+}
+
+CLI_TEST(PAGXHtmlTest, AnimationMatrix3DChannelEmitsPerspectiveAndScale3D) {
+  const char* xml = R"(<pagx width="320" height="200">
+    <Layer id="scaledBox" x="120" y="60" width="80" height="80">
+      <Path data="M 8,12 L 72,34 L 24,72 Z"/>
+      <Fill color="#4F46E5"/>
+    </Layer>
+    <Animations>
+      <Animation id="scale3d" duration="60" frameRate="60" loop="once">
+        <Object target="scaledBox">
+          <Channel name="matrix3D" type="matrix3D">
+            <Key time="0" value="1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1" interpolation="linear"/>
+            <Key time="60" value="2,0,0,0,0,3,0,0,0,0,4,-0.01,0,0,0,1"/>
+          </Channel>
+        </Object>
+      </Animation>
+    </Animations>
+  </pagx>)";
+
+  pagx::HTMLExportOptions options;
+  options.extractStyleSheet = false;
+  auto html = LoadXMLAndConvert(xml, options);
+  ASSERT_FALSE(html.empty());
+  auto rule = KeyframesRuleNamed(html, "pagx_scaledBox_0");
+  ASSERT_FALSE(rule.empty()) << html;
+  EXPECT_EQ(rule.find("matrix3d("), std::string::npos) << rule;
+  EXPECT_NE(rule.find("perspective(400px) scale3d(2, 3, 4)"), std::string::npos) << rule;
+}
+
+CLI_TEST(PAGXHtmlTest, AnimationMatrix3DChannelKeepsRotationAngleContinuous) {
+  const char* xml = R"(<pagx width="320" height="200">
+    <Layer id="spinBox" x="120" y="60" width="80" height="80">
+      <Path data="M 8,12 L 72,34 L 24,72 Z"/>
+      <Fill color="#4F46E5"/>
+    </Layer>
+    <Animations>
+      <Animation id="spin" duration="60" frameRate="60" loop="once">
+        <Object target="spinBox">
+          <Channel name="matrix3D" type="matrix3D">
+            <Key time="0" value="-0.9848078,0,-0.1736482,0,0,1,0,0,0.1736482,0,-0.9848078,0,0,0,0,1" interpolation="linear"/>
+            <Key time="60" value="-0.9848078,0,0.1736482,0,0,1,0,0,-0.1736482,0,-0.9848078,0,0,0,0,1"/>
+          </Channel>
+        </Object>
+      </Animation>
+    </Animations>
+  </pagx>)";
+
+  pagx::HTMLExportOptions options;
+  options.extractStyleSheet = false;
+  auto html = LoadXMLAndConvert(xml, options);
+  ASSERT_FALSE(html.empty());
+  auto rule = KeyframesRuleNamed(html, "pagx_spinBox_0");
+  ASSERT_FALSE(rule.empty()) << html;
+  EXPECT_NE(rule.find("rotateY(170deg)"), std::string::npos) << rule;
+  EXPECT_NE(rule.find("rotateY(190deg)"), std::string::npos) << rule;
+}
+
+CLI_TEST(PAGXHtmlTest, AnimationMatrix3DChannelUnsupportedShearFallsBackToMatrix3D) {
+  const char* xml = R"(<pagx width="320" height="200">
+    <Layer id="shearBox" x="120" y="60" width="80" height="80">
+      <Path data="M 8,12 L 72,34 L 24,72 Z"/>
+      <Fill color="#4F46E5"/>
+    </Layer>
+    <Animations>
+      <Animation id="shear" duration="60" frameRate="60" loop="once">
+        <Object target="shearBox">
+          <Channel name="matrix3D" type="matrix3D">
+            <Key time="0" value="1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1" interpolation="linear"/>
+            <Key time="60" value="1,0,0,0,0,1,0,0,0.3,0,1,0,0,0,0,1"/>
+          </Channel>
+        </Object>
+      </Animation>
+    </Animations>
+  </pagx>)";
+
+  pagx::HTMLExportOptions options;
+  options.extractStyleSheet = false;
+  auto html = LoadXMLAndConvert(xml, options);
+  ASSERT_FALSE(html.empty());
+  auto rule = KeyframesRuleNamed(html, "pagx_shearBox_0");
+  ASSERT_FALSE(rule.empty()) << html;
+  EXPECT_NE(rule.find("matrix3d("), std::string::npos) << rule;
 }
 
 // RoundCorner radius rounds the geometry in place, so a CSS equivalent has to rebuild the path:
@@ -10745,14 +10861,16 @@ CLI_TEST(PAGXHtmlTest, AnimationMatrix3DOnAnchoredLayerIsExported) {
   ASSERT_FALSE(name.empty()) << tag;
   auto rule = KeyframesRuleNamed(html, name);
   ASSERT_FALSE(rule.empty()) << html;
-  EXPECT_NE(rule.find("matrix3d("), std::string::npos) << rule;
+  EXPECT_EQ(rule.find("matrix3d("), std::string::npos) << rule;
+  EXPECT_NE(rule.find("rotateY("), std::string::npos) << rule;
   // At 100% the affine part is a 60 degree turn about Y, and the anchor conjugates its translation:
   // the authored (120,60,0) becomes (140,60,34.641). Asserting the authored value instead would pass
   // with or without the anchor, since the identity linear part leaves the translation untouched.
   auto endStop = rule.find("100% {");
   ASSERT_NE(endStop, std::string::npos) << rule;
   auto endStopDecls = rule.substr(endStop, rule.find('}', endStop) - endStop);
-  EXPECT_NE(endStopDecls.find("140,60"), std::string::npos) << endStopDecls;
+  EXPECT_NE(endStopDecls.find("translate3d(140px, 60px, 34.64px)"), std::string::npos)
+      << endStopDecls;
 }
 
 // `none` means "hold", exactly like `hold`, so a `none` key must not force its own stepped rule onto

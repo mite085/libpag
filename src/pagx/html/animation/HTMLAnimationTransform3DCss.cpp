@@ -25,6 +25,7 @@
 #include "pagx/html/animation/HTMLAnimationTransformCss.h"
 #include "pagx/nodes/Channel.h"
 #include "pagx/nodes/Layer.h"
+#include "pagx/runtime/Matrix3DDecompose.h"
 #include "pagx/utils/LayerTransformUtils.h"
 #include "pagx/utils/StringParser.h"
 
@@ -126,18 +127,99 @@ void AppendScale(std::string& tf, const BundleChannelSet& chSet, const Layer* ho
   }
 }
 
+// Decomposes a 4x4 pose into the same P * T * R * K * S function list the component channels emit,
+// reusing the runtime's DecomposeMatrix3D through Matrix3DComponentsFromMatrix. Matrices carrying a
+// shear involving Z or a projection off the Z axis cannot be expressed by CSS transform functions,
+// so those keep the raw matrix3d() spelling.
+std::string FormatDecomposedMatrix3DCss(const Matrix3D& matrix, Matrix3DAngleState* angleState) {
+  Matrix3DComponents components = {};
+  if (!Matrix3DComponentsFromMatrix(matrix, &components)) {
+    return Matrix3DToCSS(matrix);
+  }
+  for (int i = 0; i < 3; ++i) {
+    if (!std::isfinite(components.translate[i]) || !std::isfinite(components.rotation[i]) ||
+        !std::isfinite(components.scale[i]) || !std::isfinite(components.skew[i])) {
+      return Matrix3DToCSS(matrix);
+    }
+  }
+  if (!std::isfinite(components.perspective) || components.perspective < 0) {
+    return Matrix3DToCSS(matrix);
+  }
+  float rotationDegrees[3] = {};
+  for (int i = 0; i < 3; ++i) {
+    float raw = static_cast<float>(components.rotation[i]);
+    rotationDegrees[i] =
+        UnwrapMatrixAngle(raw, angleState != nullptr ? &angleState->axes[i] : nullptr);
+  }
+  const float translateX = static_cast<float>(components.translate[0]);
+  const float translateY = static_cast<float>(components.translate[1]);
+  const float translateZ = static_cast<float>(components.translate[2]);
+  const float rotateX = rotationDegrees[0];
+  const float rotateY = rotationDegrees[1];
+  const float rotateZ = rotationDegrees[2];
+  const float skewX = static_cast<float>(components.skew[0]);
+  const float scaleX = static_cast<float>(components.scale[0]);
+  const float scaleY = static_cast<float>(components.scale[1]);
+  const float scaleZ = static_cast<float>(components.scale[2]);
+  const float perspective = static_cast<float>(components.perspective);
+
+  std::string tf;
+  if (!FloatNearlyZero(perspective)) {
+    AppendTransformPart(tf, "perspective(" + CssFloatToString(perspective) + "px)");
+  }
+  if (!FloatNearlyZero(translateX) || !FloatNearlyZero(translateY) ||
+      !FloatNearlyZero(translateZ)) {
+    AppendTransformPart(tf, "translate3d(" + CssFloatToString(translateX) + "px, " +
+                                CssFloatToString(translateY) + "px, " +
+                                CssFloatToString(translateZ) + "px)");
+  }
+  if (!FloatNearlyZero(rotateZ)) {
+    AppendTransformPart(tf, "rotateZ(" + CssFloatToString(rotateZ) + "deg)");
+  }
+  if (!FloatNearlyZero(rotateY)) {
+    AppendTransformPart(tf, "rotateY(" + CssFloatToString(rotateY) + "deg)");
+  }
+  if (!FloatNearlyZero(rotateX)) {
+    AppendTransformPart(tf, "rotateX(" + CssFloatToString(rotateX) + "deg)");
+  }
+  if (!FloatNearlyZero(skewX)) {
+    AppendTransformPart(tf, "skewX(" + CssFloatToString(skewX) + "deg)");
+  }
+  const bool scaleXOne = FloatNearlyZero(scaleX - 1.0f);
+  const bool scaleYOne = FloatNearlyZero(scaleY - 1.0f);
+  const bool scaleZOne = FloatNearlyZero(scaleZ - 1.0f);
+  if (!scaleXOne || !scaleYOne || !scaleZOne) {
+    if (scaleZOne) {
+      if (FloatNearlyZero(scaleX - scaleY)) {
+        AppendTransformPart(tf, "scale(" + CssFloatToString(scaleX) + ")");
+      } else {
+        AppendTransformPart(
+            tf, "scale(" + CssFloatToString(scaleX) + ", " + CssFloatToString(scaleY) + ")");
+      }
+    } else {
+      AppendTransformPart(tf, "scale3d(" + CssFloatToString(scaleX) + ", " +
+                                  CssFloatToString(scaleY) + ", " + CssFloatToString(scaleZ) + ")");
+    }
+  }
+  if (tf.empty()) {
+    tf = "translate3d(0px, 0px, 0px)";
+  }
+  return tf;
+}
+
 }  // namespace
 
-void EmitStaticMatrix3DCssAtFrame(const Layer& hostLayer, std::string& decls) {
+void EmitStaticMatrix3DCssAtFrame(const Layer& hostLayer, std::string& decls,
+                                  Matrix3DAngleState* matrix3DAngle) {
   // The static exporter emits the matrix alone and matches the reference exactly, so no
   // `perspective()` function goes on top: the matrix already carries the projection it needs.
   auto anchored = ApplyAnchorToMatrix(hostLayer.matrix3D, hostLayer.anchor, hostLayer.anchorZ);
-  AppendCssDecl(decls, "transform", Matrix3DToCSS(anchored));
+  AppendCssDecl(decls, "transform", FormatDecomposedMatrix3DCss(anchored, matrix3DAngle));
 }
 
 void EmitTransform3DCssAtFrame(const DomTargetBundle& bundle, const BundleChannelSet& chSet,
                                const Layer* hostLayer, Frame t, std::string& decls,
-                               bool& needsZeroOrigin) {
+                               bool& needsZeroOrigin, Matrix3DAngleState* matrix3DAngle) {
   // PAGX composes P * T * T(anchor) * L * T(-anchor), with the projection outermost. A CSS function
   // list in the same order reproduces it exactly: `perspective()` is the projection, the anchor is
   // spelled out as a translate pair so no transform-origin conjugation applies, and the pose
@@ -147,7 +229,7 @@ void EmitTransform3DCssAtFrame(const DomTargetBundle& bundle, const BundleChanne
   if (chSet.layerMatrix3DCh != nullptr) {
     Matrix3D matrix = EvalMatrix3DChannel(chSet.layerMatrix3DCh, t, hostLayer->matrix3D);
     auto anchored = ApplyAnchorToMatrix(matrix, hostLayer->anchor, hostLayer->anchorZ);
-    AppendCssDecl(decls, "transform", Matrix3DToCSS(anchored));
+    AppendCssDecl(decls, "transform", FormatDecomposedMatrix3DCss(anchored, matrix3DAngle));
     needsZeroOrigin = true;
     return;
   }

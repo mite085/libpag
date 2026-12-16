@@ -41,6 +41,16 @@ struct MatrixAngleState {
   float previousDegrees = 0.0f;
 };
 
+// Per-rule bookkeeping for a 3D matrix channel. `DecomposeMatrix3D` reports each Euler angle inside
+// (-180, 180], so the X / Y / Z axes keep the same continuity state as a 2D matrix channel.
+struct Matrix3DAngleState {
+  MatrixAngleState axes[3] = {};
+};
+
+// Adds `rawDegrees` to the running angle when the stopped value crossed the +/-180 boundary, so
+// the function list keeps the direction of the step.
+float UnwrapMatrixAngle(float rawDegrees, MatrixAngleState* angleState);
+
 /**
  * The slot an animated translation is measured from: the layer's resolved position, or the authored
  * x/y when the layer owns a layout slot (with layout constraints left/top is the slot while the
@@ -59,17 +69,18 @@ Point TranslationBase(const Layer* hostLayer);
  */
 void EmitTransformCssAtFrame(const DomTargetBundle& bundle, const BundleChannelSet& chSet, Frame t,
                              std::string& decls, bool& needsZeroOrigin,
-                             MatrixAngleState* matrixAngle);
+                             MatrixAngleState* matrixAngle, Matrix3DAngleState* matrix3DAngle);
 
 // 3D half of the assembly, implemented in HTMLAnimationTransform3DCss.cpp.
 
 // A layer whose own matrix3D is not the identity is placed by that matrix alone.
-void EmitStaticMatrix3DCssAtFrame(const Layer& hostLayer, std::string& decls);
+void EmitStaticMatrix3DCssAtFrame(const Layer& hostLayer, std::string& decls,
+                                  Matrix3DAngleState* matrix3DAngle);
 
 // The function list of a layer driven by rotation.x/y, z, perspective or anchor.z.
 void EmitTransform3DCssAtFrame(const DomTargetBundle& bundle, const BundleChannelSet& chSet,
                                const Layer* hostLayer, Frame t, std::string& decls,
-                               bool& needsZeroOrigin);
+                               bool& needsZeroOrigin, Matrix3DAngleState* matrix3DAngle);
 
 }  // namespace html_animation
 }  // namespace pagx
