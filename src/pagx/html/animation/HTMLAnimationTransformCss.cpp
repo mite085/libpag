@@ -20,6 +20,8 @@
 #include <cmath>
 #include <cstdlib>
 #include <string>
+#include <utility>
+#include <vector>
 #include "base/utils/MathUtil.h"
 #include "pagx/html/HTMLWriter.h"
 #include "pagx/html/animation/HTMLAnimationChannelTypes.h"
@@ -184,18 +186,6 @@ bool BuildDecomposedMatrixCss(const Matrix& matrix, const Point& anchor, const P
             "deg) skewX(" + skewText + "deg) scale(" + scaleXText + ", " + scaleYText +
             ") translate(" + tailXText + "px, " + tailYText + "px)";
   return true;
-}
-
-std::string FormatDecomposedMatrixCss(const Matrix& matrix, const Point& anchor, const Point* pivot,
-                                      MatrixAngleState* angleState) {
-  if (angleState != nullptr && !angleState->matrixDecomposable) {
-    return FormatRawAnchoredMatrix2DCSS(matrix, anchor);
-  }
-  std::string css;
-  if (BuildDecomposedMatrixCss(matrix, anchor, pivot, angleState, &css)) {
-    return css;
-  }
-  return FormatRawAnchoredMatrix2DCSS(matrix, anchor);
 }
 
 // The per-frame values of the 2D Layer / Group pose chain, resolved in one place so every factor of
@@ -421,7 +411,7 @@ void EmitPoseTransform2DCss(const DomTargetBundle& bundle, const BundleChannelSe
 // chain instead of becoming a second translation.
 void EmitMatrixTransform2DCss(const BundleChannelSet& chSet, const Layer* hostLayer, Frame t,
                               std::string& decls, bool& needsZeroOrigin,
-                              MatrixAngleState* matrixAngle) {
+                              Matrix2DChannelState* matrixState) {
   // The runtime composes the layer transform as Translate(x, y) * matrix (see
   // LayerRuntimeTarget::recompose). A keyframe `transform` replaces the element's inline transform
   // instead of stacking on it, so every frame re-emits the full chain: the animated translation
@@ -439,23 +429,42 @@ void EmitMatrixTransform2DCss(const BundleChannelSet& chSet, const Layer* hostLa
   }
   std::string matrixPart = {};
   if (chSet.matrixCh != nullptr) {
-    Matrix staticMatrix = hostLayer != nullptr ? hostLayer->matrix : Matrix::Identity();
-    auto matrix = EvalMatrixChannel(chSet.matrixCh, t, staticMatrix);
-    // The anchor is a conjugation of its own and stays outside the interpolated body: the runtime
-    // interpolates the matrix first and applies the anchor to the result, so baking it into the
-    // endpoint translations would drag a rotation's centre along a chord.
-    Point anchor = {};
-    if (hostLayer != nullptr) {
-      anchor.x = EvalFloatChannel(chSet.anchorXCh, t, hostLayer->anchor.x);
-      anchor.y = EvalFloatChannel(chSet.anchorYCh, t, hostLayer->anchor.y);
+    if (matrixState != nullptr) {
+      auto cached = matrixState->matrixCssByFrame.find(t);
+      if (cached != matrixState->matrixCssByFrame.end()) {
+        matrixPart = cached->second;
+      }
     }
-    // A fixed-point segment carries its pivot the same way, as a conjugation around the body.
-    Point pivot = {};
-    const Point* pivotRef = nullptr;
-    if (chSet.matrixCh->pivotInterpolation && ChannelMatrixPivot(chSet.matrixCh, &pivot)) {
-      pivotRef = &pivot;
+    if (matrixPart.empty()) {
+      Matrix staticMatrix = hostLayer != nullptr ? hostLayer->matrix : Matrix::Identity();
+      auto matrix = EvalMatrixChannel(chSet.matrixCh, t, staticMatrix);
+      // The anchor is a conjugation of its own and stays outside the interpolated body: the runtime
+      // interpolates the matrix first and applies the anchor to the result, so baking it into the
+      // endpoint translations would drag a rotation's centre along a chord.
+      Point anchor = {};
+      if (hostLayer != nullptr) {
+        anchor.x = EvalFloatChannel(chSet.anchorXCh, t, hostLayer->anchor.x);
+        anchor.y = EvalFloatChannel(chSet.anchorYCh, t, hostLayer->anchor.y);
+      }
+      // A fixed-point segment carries its pivot the same way, as a conjugation around the body.
+      Point pivot = {};
+      const Point* pivotRef = nullptr;
+      if (matrixState != nullptr) {
+        if (matrixState->hasMatrixPivot) {
+          pivotRef = &matrixState->matrixPivot;
+        }
+      } else if (chSet.matrixCh->pivotInterpolation && ChannelMatrixPivot(chSet.matrixCh, &pivot)) {
+        pivotRef = &pivot;
+      }
+      MatrixAngleState angleState = {};
+      std::string css;
+      if ((matrixState == nullptr || matrixState->matrixDecomposable) &&
+          BuildDecomposedMatrixCss(matrix, anchor, pivotRef, &angleState, &css)) {
+        matrixPart = css;
+      } else {
+        matrixPart = FormatRawAnchoredMatrix2DCSS(matrix, anchor);
+      }
     }
-    matrixPart = FormatDecomposedMatrixCss(matrix, anchor, pivotRef, matrixAngle);
   } else if (hostLayer != nullptr) {
     matrixPart = LayerTransformCSS(hostLayer);
   }
@@ -472,7 +481,7 @@ void EmitMatrixTransform2DCss(const BundleChannelSet& chSet, const Layer* hostLa
 // Ordinary 2D bundles: either the matrix / translation pair, or the pose component chain.
 void EmitTransform2DCssAtFrame(const DomTargetBundle& bundle, const BundleChannelSet& chSet,
                                const Layer* hostLayer, Frame t, std::string& decls,
-                               bool& needsZeroOrigin, MatrixAngleState* matrixAngle) {
+                               bool& needsZeroOrigin, Matrix2DChannelState* matrixState) {
   // A pose channel (rotation / scale / skew / anchor) folds the authored x/y into the transform, so
   // the tag drops its left/top; the translation branch below assumes left/top still carries the base
   // position and would silently lose both the base and the pose when the two are combined.
@@ -496,7 +505,7 @@ void EmitTransform2DCssAtFrame(const DomTargetBundle& bundle, const BundleChanne
   }
   if (!hasPoseOutsideMatrix &&
       (chSet.matrixCh != nullptr || chSet.xCh != nullptr || chSet.yCh != nullptr)) {
-    EmitMatrixTransform2DCss(chSet, hostLayer, t, decls, needsZeroOrigin, matrixAngle);
+    EmitMatrixTransform2DCss(chSet, hostLayer, t, decls, needsZeroOrigin, matrixState);
     return;
   }
   if (hasPoseChannel || chSet.xCh != nullptr || chSet.yCh != nullptr) {
@@ -526,34 +535,52 @@ float UnwrapMatrixAngle(float rawDegrees, MatrixAngleState* angleState) {
 }
 
 void PlanMatrix2DChannel(const BundleChannelSet& chSet, const Layer* hostLayer,
-                         const std::set<Frame>& stopTimes, MatrixAngleState* matrixAngle) {
-  if (matrixAngle == nullptr) {
+                         const std::set<Frame>& stopTimes, Matrix2DChannelState* matrixState) {
+  if (matrixState == nullptr) {
     return;
   }
-  matrixAngle->matrixDecomposable = true;
+  matrixState->matrixDecomposable = true;
+  matrixState->hasMatrixPivot = false;
+  matrixState->matrixCssByFrame.clear();
   if (chSet.matrixCh == nullptr) {
     return;
   }
-  MatrixAngleState state = {};
-  for (Frame stop : stopTimes) {
-    const Frame t = EvalFrameFor(chSet, stop);
-    const Matrix staticMatrix = hostLayer != nullptr ? hostLayer->matrix : Matrix::Identity();
-    const auto matrix = EvalMatrixChannel(chSet.matrixCh, t, staticMatrix);
+  if (chSet.matrixCh->pivotInterpolation &&
+      ChannelMatrixPivot(chSet.matrixCh, &matrixState->matrixPivot)) {
+    matrixState->hasMatrixPivot = true;
+  }
+  const Point* pivotRef = matrixState->hasMatrixPivot ? &matrixState->matrixPivot : nullptr;
+  struct StopSample {
+    Frame frame = 0;
+    Matrix matrix = {};
     Point anchor = {};
+    std::string css = {};
+  };
+  std::vector<StopSample> samples;
+  samples.reserve(stopTimes.size());
+  MatrixAngleState angleState = {};
+  bool decomposable = true;
+  for (Frame stop : stopTimes) {
+    StopSample sample = {};
+    sample.frame = EvalFrameFor(chSet, stop);
+    const Matrix staticMatrix = hostLayer != nullptr ? hostLayer->matrix : Matrix::Identity();
+    sample.matrix = EvalMatrixChannel(chSet.matrixCh, sample.frame, staticMatrix);
     if (hostLayer != nullptr) {
-      anchor.x = EvalFloatChannel(chSet.anchorXCh, t, hostLayer->anchor.x);
-      anchor.y = EvalFloatChannel(chSet.anchorYCh, t, hostLayer->anchor.y);
+      sample.anchor.x = EvalFloatChannel(chSet.anchorXCh, sample.frame, hostLayer->anchor.x);
+      sample.anchor.y = EvalFloatChannel(chSet.anchorYCh, sample.frame, hostLayer->anchor.y);
     }
-    Point pivot = {};
-    const Point* pivotRef = nullptr;
-    if (chSet.matrixCh->pivotInterpolation && ChannelMatrixPivot(chSet.matrixCh, &pivot)) {
-      pivotRef = &pivot;
+    if (decomposable && !BuildDecomposedMatrixCss(sample.matrix, sample.anchor, pivotRef,
+                                                  &angleState, &sample.css)) {
+      decomposable = false;
     }
-    std::string css;
-    if (!BuildDecomposedMatrixCss(matrix, anchor, pivotRef, &state, &css)) {
-      matrixAngle->matrixDecomposable = false;
-      return;
+    samples.push_back(std::move(sample));
+  }
+  matrixState->matrixDecomposable = decomposable;
+  for (auto& sample : samples) {
+    if (!decomposable) {
+      sample.css = FormatRawAnchoredMatrix2DCSS(sample.matrix, sample.anchor);
     }
+    matrixState->matrixCssByFrame[sample.frame] = std::move(sample.css);
   }
 }
 
@@ -578,7 +605,8 @@ Point TranslationBase(const Layer* hostLayer) {
 
 void EmitTransformCssAtFrame(const DomTargetBundle& bundle, const BundleChannelSet& chSet, Frame t,
                              std::string& decls, bool& needsZeroOrigin,
-                             MatrixAngleState* matrixAngle, Matrix3DChannelState* matrix3DState) {
+                             Matrix2DChannelState* matrixState,
+                             Matrix3DChannelState* matrix3DState) {
   if ((chSet.textAnchorXCh != nullptr || chSet.textAnchorYCh != nullptr) && bundle.hasTextOrigin &&
       bundle.primaryHost != nullptr && bundle.primaryHost->nodeType() == NodeType::Text) {
     // Text.x / Text.y feed the layout anchor, so the tag keeps its position:absolute placement and
@@ -624,7 +652,7 @@ void EmitTransformCssAtFrame(const DomTargetBundle& bundle, const BundleChannelS
     EmitTransform3DCssAtFrame(bundle, chSet, hostLayer, t, decls, needsZeroOrigin, matrix3DState);
     return;
   }
-  EmitTransform2DCssAtFrame(bundle, chSet, hostLayer, t, decls, needsZeroOrigin, matrixAngle);
+  EmitTransform2DCssAtFrame(bundle, chSet, hostLayer, t, decls, needsZeroOrigin, matrixState);
 }
 
 }  // namespace html_animation

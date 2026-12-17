@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cmath>
 #include <string>
+#include <vector>
 #include "base/utils/MathUtil.h"
 #include "pagx/html/HTMLWriter.h"
 #include "pagx/html/animation/HTMLAnimationChannelTypes.h"
@@ -151,7 +152,6 @@ double QuaternionAbsDot(const Quaternion& first, const Quaternion& second) {
 // as its own forward and trailing translate pair so the browser interpolates the un-anchored body;
 // the output is only used when the rounded functions reproduce the anchored matrix.
 std::string FormatDecomposedMatrix3DCss(const Matrix3D& matrix, const Point& anchor, float anchorZ,
-                                        const Matrix3DFunctionsShape* fixedShape,
                                         Matrix3DAngleState* angleState) {
   const auto anchored = ApplyAnchorToMatrix(matrix, anchor, anchorZ);
   Matrix3DComponents components = {};
@@ -165,9 +165,7 @@ std::string FormatDecomposedMatrix3DCss(const Matrix3D& matrix, const Point& anc
     rotationDegrees[i] =
         UnwrapMatrixAngle(raw, angleState != nullptr ? &nextState.axes[i] : nullptr);
   }
-  const auto shape = fixedShape != nullptr ? *fixedShape
-                                           : DeriveMatrix3DFunctionsShape(
-                                                 components, rotationDegrees, anchor, anchorZ);
+  const auto shape = DeriveMatrix3DFunctionsShape(components, rotationDegrees, anchor, anchorZ);
   std::string css;
   if (!BuildMatrix3DFunctionsCSS(components, rotationDegrees, anchor, anchorZ, anchored, shape,
                                  &css)) {
@@ -192,6 +190,13 @@ Matrix3DChannelPlan BuildMatrix3DChannelPlan(const BundleChannelSet& chSet, cons
       hostLayer == nullptr || stopTimes.empty()) {
     return plan;
   }
+  struct StopSample {
+    Frame frame = 0;
+    Matrix3DComponents components = {};
+    Matrix3D anchored = {};
+  };
+  std::vector<StopSample> samples;
+  samples.reserve(stopTimes.size());
   Matrix3DFunctionsShape shape = {};
   bool initialized = false;
   bool uniformScale = true;
@@ -210,14 +215,8 @@ Matrix3DChannelPlan BuildMatrix3DChannelPlan(const BundleChannelSet& chSet, cons
     const float rotationDegrees[3] = {static_cast<float>(components.rotation[0]),
                                       static_cast<float>(components.rotation[1]),
                                       static_cast<float>(components.rotation[2])};
-    const auto anchored = ApplyAnchorToMatrix(matrix, hostLayer->anchor, hostLayer->anchorZ);
     const auto keyShape = DeriveMatrix3DFunctionsShape(components, rotationDegrees,
                                                        hostLayer->anchor, hostLayer->anchorZ);
-    std::string css;
-    if (!BuildMatrix3DFunctionsCSS(components, rotationDegrees, hostLayer->anchor,
-                                   hostLayer->anchorZ, anchored, keyShape, &css)) {
-      return plan;
-    }
     const float perspective = FloatNearlyZero(static_cast<float>(components.perspective))
                                   ? 0.0f
                                   : static_cast<float>(components.perspective);
@@ -265,30 +264,31 @@ Matrix3DChannelPlan BuildMatrix3DChannelPlan(const BundleChannelSet& chSet, cons
     if (keyShape.scale && !keyShape.uniformScale) {
       uniformScale = false;
     }
+    StopSample sample = {};
+    sample.frame = t;
+    sample.components = components;
+    sample.anchored = ApplyAnchorToMatrix(matrix, hostLayer->anchor, hostLayer->anchorZ);
+    samples.push_back(sample);
   }
   shape.uniformScale = shape.scale && !shape.scale3d && uniformScale;
   Matrix3DAngleState angleState = {};
-  for (Frame stop : stopTimes) {
-    const Frame t = EvalFrameFor(chSet, stop);
-    const Matrix3D matrix = EvalMatrix3DChannel(channel, t, hostLayer->matrix3D);
-    Matrix3DComponents components = {};
-    if (!Matrix3DComponentsFromMatrix(matrix, &components, true)) {
-      return plan;
-    }
+  for (const auto& sample : samples) {
     float rotationDegrees[3] = {};
     for (int i = 0; i < 3; ++i) {
       rotationDegrees[i] =
-          UnwrapMatrixAngle(static_cast<float>(components.rotation[i]), &angleState.axes[i]);
+          UnwrapMatrixAngle(static_cast<float>(sample.components.rotation[i]), &angleState.axes[i]);
     }
-    const auto anchored = ApplyAnchorToMatrix(matrix, hostLayer->anchor, hostLayer->anchorZ);
     std::string css;
-    if (!BuildMatrix3DFunctionsCSS(components, rotationDegrees, hostLayer->anchor,
-                                   hostLayer->anchorZ, anchored, shape, &css)) {
+    if (!BuildMatrix3DFunctionsCSS(sample.components, rotationDegrees, hostLayer->anchor,
+                                   hostLayer->anchorZ, sample.anchored, shape, &css)) {
       return plan;
     }
+    if (css.empty()) {
+      css = "translate3d(0, 0, 0)";
+    }
+    plan.cssByFrame[sample.frame] = std::move(css);
   }
   plan.decomposable = true;
-  plan.shape = shape;
   return plan;
 }
 
@@ -296,7 +296,7 @@ void EmitStaticMatrix3DCssAtFrame(const Layer& hostLayer, std::string& decls,
                                   Matrix3DAngleState* matrix3DAngle) {
   AppendCssDecl(decls, "transform",
                 FormatDecomposedMatrix3DCss(hostLayer.matrix3D, hostLayer.anchor, hostLayer.anchorZ,
-                                            nullptr, matrix3DAngle));
+                                            matrix3DAngle));
 }
 
 void EmitTransform3DCssAtFrame(const DomTargetBundle& bundle, const BundleChannelSet& chSet,
@@ -310,13 +310,17 @@ void EmitTransform3DCssAtFrame(const DomTargetBundle& bundle, const BundleChanne
   std::string tf;
   if (chSet.layerMatrix3DCh != nullptr) {
     Matrix3D matrix = EvalMatrix3DChannel(chSet.layerMatrix3DCh, t, hostLayer->matrix3D);
-    if (matrix3DState == nullptr || !matrix3DState->plan.decomposable) {
-      AppendCssDecl(decls, "transform",
-                    AnchoredMatrix3DToCSS(matrix, hostLayer->anchor, hostLayer->anchorZ));
+    if (matrix3DState != nullptr && matrix3DState->plan.decomposable) {
+      auto cached = matrix3DState->plan.cssByFrame.find(t);
+      if (cached != matrix3DState->plan.cssByFrame.end()) {
+        AppendCssDecl(decls, "transform", cached->second);
+      } else {
+        AppendCssDecl(decls, "transform",
+                      AnchoredMatrix3DToCSS(matrix, hostLayer->anchor, hostLayer->anchorZ));
+      }
     } else {
       AppendCssDecl(decls, "transform",
-                    FormatDecomposedMatrix3DCss(matrix, hostLayer->anchor, hostLayer->anchorZ,
-                                                &matrix3DState->plan.shape, &matrix3DState->angle));
+                    AnchoredMatrix3DToCSS(matrix, hostLayer->anchor, hostLayer->anchorZ));
     }
     needsZeroOrigin = true;
     return;

@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <map>
 #include <set>
 #include <string>
 #include "pagx/html/HTMLWriter.h"
@@ -42,7 +43,13 @@ struct MatrixAngleState {
   bool hasPrevious = false;
   float previousRawDegrees = 0.0f;
   float previousDegrees = 0.0f;
+};
+
+struct Matrix2DChannelState {
   bool matrixDecomposable = true;
+  bool hasMatrixPivot = false;
+  Point matrixPivot = {};
+  std::map<Frame, std::string> matrixCssByFrame;
 };
 
 // Per-rule bookkeeping for a 3D matrix channel. `DecomposeMatrix3D` reports each Euler angle inside
@@ -53,7 +60,7 @@ struct Matrix3DAngleState {
 
 struct Matrix3DChannelPlan {
   bool decomposable = false;
-  Matrix3DFunctionsShape shape = {};
+  std::map<Frame, std::string> cssByFrame;
 };
 
 struct Matrix3DChannelState {
@@ -69,7 +76,7 @@ Matrix3DChannelPlan BuildMatrix3DChannelPlan(const BundleChannelSet& chSet, cons
 float UnwrapMatrixAngle(float rawDegrees, MatrixAngleState* angleState);
 
 void PlanMatrix2DChannel(const BundleChannelSet& chSet, const Layer* hostLayer,
-                         const std::set<Frame>& stopTimes, MatrixAngleState* matrixAngle);
+                         const std::set<Frame>& stopTimes, Matrix2DChannelState* matrixState);
 
 /**
  * The slot an animated translation is measured from: the layer's resolved position, or the authored
@@ -89,7 +96,8 @@ Point TranslationBase(const Layer* hostLayer);
  */
 void EmitTransformCssAtFrame(const DomTargetBundle& bundle, const BundleChannelSet& chSet, Frame t,
                              std::string& decls, bool& needsZeroOrigin,
-                             MatrixAngleState* matrixAngle, Matrix3DChannelState* matrix3DState);
+                             Matrix2DChannelState* matrixState,
+                             Matrix3DChannelState* matrix3DState);
 
 // 3D half of the assembly, implemented in HTMLAnimationTransform3DCss.cpp.
 

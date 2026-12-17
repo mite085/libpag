@@ -8163,6 +8163,41 @@ CLI_TEST(PAGXHtmlTest, AnimationMatrix3DChannelAnchoredHalfTurnKeepsAnchorOutsid
       << rule;
 }
 
+CLI_TEST(PAGXHtmlTest, AnimationMatrix3DChannelPerspectiveAnchorKeepsRuntimeProjection) {
+  const char* xml = R"(<pagx width="320" height="200">
+    <Layer id="anchoredPerspective" width="120" height="100" anchor="50,0,0">
+      <Path data="M 8,12 L 72,34 L 24,72 Z"/>
+      <Fill color="#4F46E5"/>
+    </Layer>
+    <Animations>
+      <Animation id="motion" duration="60" frameRate="60" loop="once">
+        <Object target="anchoredPerspective">
+          <Channel name="matrix3D" type="matrix3D">
+            <Key time="0" value="1,0,0,0,0,1,0,0,0,0,1,-0.005,0,0,100,1" interpolation="linear"/>
+            <Key time="60" value="1,0,0,0,0,1,0,0,0,0,1,-0.0025,0,0,100,1"/>
+          </Channel>
+        </Object>
+      </Animation>
+    </Animations>
+  </pagx>)";
+
+  pagx::HTMLExportOptions options;
+  options.extractStyleSheet = false;
+  auto html = LoadXMLAndConvert(xml, options);
+  ASSERT_FALSE(html.empty());
+  auto rule = KeyframesRuleNamed(html, "pagx_anchoredPerspective_0");
+  ASSERT_FALSE(rule.empty()) << html;
+  // With a projection row the anchor cannot be conjugated outside matrix3d(); it must use the
+  // runtime's affine conjugation so the projection stays outermost.
+  EXPECT_NE(rule.find("matrix3d(1,0,0,0,0,1,0,0,0,0,1,-0.00499999989,0,0,100,1)"),
+            std::string::npos)
+      << rule;
+  EXPECT_NE(rule.find("matrix3d(1,0,0,0,0,1,0,0,0,0,1,-0.00249999994,0,0,100,1)"),
+            std::string::npos)
+      << rule;
+  EXPECT_EQ(rule.find("translate3d("), std::string::npos) << rule;
+}
+
 CLI_TEST(PAGXHtmlTest, AnimationMatrix3DChannelSamplesSingularStopWithFunctions) {
   const char* xml = R"(<pagx width="320" height="200">
     <Layer id="reflectBox" width="120" height="100" anchor="50,0,0">

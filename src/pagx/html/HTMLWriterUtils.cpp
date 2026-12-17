@@ -45,6 +45,7 @@
 #include "pagx/utils/Base64.h"
 #include "pagx/utils/ExporterUtils.h"
 #include "pagx/utils/ImageMime.h"
+#include "pagx/utils/LayerTransformUtils.h"
 #include "pagx/utils/ResourcePath.h"
 #include "pagx/utils/StringParser.h"
 #include "pagx/utils/StringUtils.h"
@@ -486,12 +487,14 @@ std::string PreciseMatrixToCSS(const Matrix& m) {
          Matrix3DValueToString(m.tx) + ',' + Matrix3DValueToString(m.ty) + ')';
 }
 
-static float ParseCSSFloat(const std::string& text) {
-  return static_cast<float>(std::strtod(text.c_str(), nullptr));
-}
-
-static bool AffineValuesMatch(const Matrix& m, float a, float b, float c, float d, float tx,
-                              float ty) {
+static bool AffineDecomposedMatches(const Matrix& m, const DecomposedMatrix& emitted) {
+  float a = 1.0f;
+  float b = 0.0f;
+  float c = 0.0f;
+  float d = 1.0f;
+  float tx = 0.0f;
+  float ty = 0.0f;
+  RecomposeAffine(emitted, &a, &b, &c, &d, &tx, &ty);
   return AffineCoefficientMatches(a, m.a) && AffineCoefficientMatches(b, m.b) &&
          AffineCoefficientMatches(c, m.c) && AffineCoefficientMatches(d, m.d) &&
          AffineCoefficientMatches(tx, m.tx) && AffineCoefficientMatches(ty, m.ty);
@@ -547,16 +550,7 @@ std::string DecomposeMatrixToCSS(const Matrix& m) {
     emitted.scaleX = 1.0f;
     emitted.scaleY = 1.0f;
   }
-  float ra = 1.0f;
-  float rb = 0.0f;
-  float rc = 0.0f;
-  float rd = 1.0f;
-  float rtx = 0.0f;
-  float rty = 0.0f;
-  RecomposeAffine(emitted, &ra, &rb, &rc, &rd, &rtx, &rty);
-  if (!AffineCoefficientMatches(ra, m.a) || !AffineCoefficientMatches(rb, m.b) ||
-      !AffineCoefficientMatches(rc, m.c) || !AffineCoefficientMatches(rd, m.d) ||
-      !AffineCoefficientMatches(rtx, m.tx) || !AffineCoefficientMatches(rty, m.ty)) {
+  if (!AffineDecomposedMatches(m, emitted)) {
     return PreciseMatrixToCSS(m);
   }
   return r;
@@ -571,15 +565,16 @@ std::string MatrixTransformToCSS(const Matrix& m) {
                            FloatNearlyZero(m.c) && FloatNearlyZero(m.d - 1.0f);
   if (isPureTranslation) {
     if (!hasTranslate) {
-      if (AffineValuesMatch(m, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f)) {
+      DecomposedMatrix emitted = {};
+      if (AffineDecomposedMatches(m, emitted)) {
         return {};
       }
     } else {
-      auto translateX = CssFloatToString(m.tx);
-      auto translateY = CssFloatToString(m.ty);
+      DecomposedMatrix emitted = {};
+      auto translateX = CSSFloatText(m.tx, &emitted.translateX);
+      auto translateY = CSSFloatText(m.ty, &emitted.translateY);
       std::string r = "translate(" + translateX + "px," + translateY + "px)";
-      if (AffineValuesMatch(m, 1.0f, 0.0f, 0.0f, 1.0f, ParseCSSFloat(translateX),
-                            ParseCSSFloat(translateY))) {
+      if (AffineDecomposedMatches(m, emitted)) {
         return r;
       }
     }
@@ -592,77 +587,70 @@ std::string MatrixTransformToCSS(const Matrix& m) {
     float s = std::sqrt(m.a * m.a + m.b * m.b);
     float angle = std::atan2(m.b, m.a) * 180.0f / static_cast<float>(M_PI);
 
+    DecomposedMatrix emitted = {};
     std::string r;
     if (hasTranslate) {
-      r += "translate(" + CssFloatToString(m.tx) + "px," + CssFloatToString(m.ty) + "px)";
+      r += "translate(" + CSSFloatText(m.tx, &emitted.translateX) + "px," +
+           CSSFloatText(m.ty, &emitted.translateY) + "px)";
     }
     if (!FloatNearlyZero(angle)) {
       if (!r.empty()) {
         r += ' ';
       }
-      r += "rotate(" + CssFloatToString(angle) + "deg)";
+      float emittedAngle = 0.0f;
+      r += "rotate(" + CSSFloatText(angle, &emittedAngle) + "deg)";
+      emitted.rotation = emittedAngle * static_cast<float>(M_PI) / 180.0f;
     }
+    float emittedScale = 1.0f;
     if (!FloatNearlyZero(s - 1.0f)) {
       if (!r.empty()) {
         r += ' ';
       }
-      r += "scale(" + CssFloatToString(s) + ")";
+      r += "scale(" + CSSFloatText(s, &emittedScale) + ")";
     }
-    if (!r.empty()) {
-      const float emittedTX = hasTranslate ? ParseCSSFloat(CssFloatToString(m.tx)) : 0.0f;
-      const float emittedTY = hasTranslate ? ParseCSSFloat(CssFloatToString(m.ty)) : 0.0f;
-      const float emittedAngle =
-          FloatNearlyZero(angle) ? 0.0f : ParseCSSFloat(CssFloatToString(angle));
-      const float emittedScale =
-          FloatNearlyZero(s - 1.0f) ? 1.0f : ParseCSSFloat(CssFloatToString(s));
-      DecomposedMatrix emitted = {};
-      emitted.translateX = emittedTX;
-      emitted.translateY = emittedTY;
-      emitted.rotation = emittedAngle * static_cast<float>(M_PI) / 180.0f;
-      emitted.scaleX = emittedScale;
-      emitted.scaleY = emittedScale;
-      float ra = 1.0f, rb = 0.0f, rc = 0.0f, rd = 1.0f, rtx = 0.0f, rty = 0.0f;
-      RecomposeAffine(emitted, &ra, &rb, &rc, &rd, &rtx, &rty);
-      if (AffineValuesMatch(m, ra, rb, rc, rd, rtx, rty)) {
-        return r;
-      }
+    emitted.scaleX = emittedScale;
+    emitted.scaleY = emittedScale;
+    if (!r.empty() && AffineDecomposedMatches(m, emitted)) {
+      return r;
     }
   }
 
   // Non-uniform scale (b==0, c==0 but a!=d): scale(sx, sy)
   bool isNonUniformScale = FloatNearlyZero(m.b) && FloatNearlyZero(m.c);
   if (isNonUniformScale) {
+    DecomposedMatrix emitted = {};
     std::string r;
     if (hasTranslate) {
-      r += "translate(" + CssFloatToString(m.tx) + "px," + CssFloatToString(m.ty) + "px)";
+      r += "translate(" + CSSFloatText(m.tx, &emitted.translateX) + "px," +
+           CSSFloatText(m.ty, &emitted.translateY) + "px)";
     }
     bool sxOne = FloatNearlyZero(m.a - 1.0f);
     bool syOne = FloatNearlyZero(m.d - 1.0f);
+    std::string scaleXText;
+    std::string scaleYText;
+    if (!sxOne) {
+      scaleXText = CSSFloatText(m.a, &emitted.scaleX);
+    }
+    if (!syOne) {
+      scaleYText = CSSFloatText(m.d, &emitted.scaleY);
+    }
     if (!sxOne || !syOne) {
       if (!r.empty()) {
         r += ' ';
       }
       if (sxOne && !syOne) {
-        r += "scaleY(" + CssFloatToString(m.d) + ")";
+        r += "scaleY(" + scaleYText + ")";
       } else if (!sxOne && syOne) {
-        r += "scaleX(" + CssFloatToString(m.a) + ")";
+        r += "scaleX(" + scaleXText + ")";
       } else if (FloatNearlyZero(m.a - m.d)) {
-        r += "scale(" + CssFloatToString(m.a) + ")";
+        emitted.scaleY = emitted.scaleX;
+        r += "scale(" + scaleXText + ")";
       } else {
-        r += "scale(" + CssFloatToString(m.a) + "," + CssFloatToString(m.d) + ")";
+        r += "scale(" + scaleXText + "," + scaleYText + ")";
       }
     }
-    if (!r.empty()) {
-      const float emittedTX = hasTranslate ? ParseCSSFloat(CssFloatToString(m.tx)) : 0.0f;
-      const float emittedTY = hasTranslate ? ParseCSSFloat(CssFloatToString(m.ty)) : 0.0f;
-      float emittedScaleX = sxOne ? 1.0f : ParseCSSFloat(CssFloatToString(m.a));
-      float emittedScaleY = syOne ? 1.0f : ParseCSSFloat(CssFloatToString(m.d));
-      if (!sxOne && !syOne && FloatNearlyZero(m.a - m.d)) {
-        emittedScaleY = emittedScaleX;
-      }
-      if (AffineValuesMatch(m, emittedScaleX, 0.0f, 0.0f, emittedScaleY, emittedTX, emittedTY)) {
-        return r;
-      }
+    if (!r.empty() && AffineDecomposedMatches(m, emitted)) {
+      return r;
     }
   }
 
@@ -690,6 +678,15 @@ std::string Matrix3DToCSS(const Matrix3D& m) {
 std::string AnchoredMatrix3DToCSS(const Matrix3D& matrix, const Point& anchor, float anchorZ) {
   if (anchor.x == 0.0f && anchor.y == 0.0f && anchorZ == 0.0f) {
     return Matrix3DToCSS(matrix);
+  }
+  // The outer translate pair conjugates the whole matrix, which only equals the runtime's
+  // P * T(anchor) * A * T(-anchor) when there is no projection row. With perspective the anchor
+  // must stay inside the projection, so apply it the same way the runtime does.
+  const bool hasPerspective = matrix.getRowColumn(3, 0) != 0.0f ||
+                              matrix.getRowColumn(3, 1) != 0.0f ||
+                              matrix.getRowColumn(3, 2) != 0.0f;
+  if (hasPerspective) {
+    return Matrix3DToCSS(ApplyAnchorToMatrix(matrix, anchor, anchorZ));
   }
   double emittedX = 0.0;
   double emittedY = 0.0;
