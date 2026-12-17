@@ -133,74 +133,17 @@ bool SameChannelValue(float first, float second) {
   return std::abs(first - second) <= 1.0e-6f * scale;
 }
 
-bool HasSingleRotationAxis(const float rotationDegrees[3], int* rotationAxis) {
-  int currentAxis = -1;
-  for (int i = 0; i < 3; ++i) {
-    if (std::abs(rotationDegrees[i]) > 1.0e-3f) {
-      if (currentAxis == -1) {
-        currentAxis = i;
-      } else if (currentAxis != i) {
-        return false;
-      }
-    }
+double QuaternionAbsDot(const Quaternion& first, const Quaternion& second) {
+  const double dot =
+      first.x * second.x + first.y * second.y + first.z * second.z + first.w * second.w;
+  const double lengthFirst =
+      std::sqrt(first.x * first.x + first.y * first.y + first.z * first.z + first.w * first.w);
+  const double lengthSecond = std::sqrt(second.x * second.x + second.y * second.y +
+                                        second.z * second.z + second.w * second.w);
+  if (lengthFirst <= 1.0e-12 || lengthSecond <= 1.0e-12) {
+    return 0.0;
   }
-  if (currentAxis == -1) {
-    return true;
-  }
-  if (*rotationAxis != -1 && *rotationAxis != currentAxis) {
-    return false;
-  }
-  *rotationAxis = currentAxis;
-  return true;
-}
-
-bool CanDecomposeMatrix3DChannel(const Channel* channel, const Layer* hostLayer) {
-  if (channel == nullptr || channel->valueType() != ChannelValueType::Matrix3D ||
-      hostLayer == nullptr) {
-    return false;
-  }
-  const auto* typed = static_cast<const TypedChannel<Matrix3D>*>(channel);
-  const auto& keys = typed->keyframes;
-  if (keys.empty()) {
-    return false;
-  }
-  bool initialized = false;
-  float firstPerspective = 0.0f;
-  float firstSkewX = 0.0f;
-  int rotationAxis = -1;
-  for (const auto& key : keys) {
-    Matrix3DComponents components = {};
-    if (!Matrix3DComponentsFromMatrix(key.value, &components)) {
-      return false;
-    }
-    const float rotationDegrees[3] = {static_cast<float>(components.rotation[0]),
-                                      static_cast<float>(components.rotation[1]),
-                                      static_cast<float>(components.rotation[2])};
-    const auto anchored = ApplyAnchorToMatrix(key.value, hostLayer->anchor, hostLayer->anchorZ);
-    std::string css;
-    if (!BuildMatrix3DFunctionsCSS(components, rotationDegrees, hostLayer->anchor,
-                                   hostLayer->anchorZ, anchored, &css)) {
-      return false;
-    }
-    const float perspective = FloatNearlyZero(static_cast<float>(components.perspective))
-                                  ? 0.0f
-                                  : static_cast<float>(components.perspective);
-    const float skewX = FloatNearlyZero(static_cast<float>(components.skew[0]))
-                            ? 0.0f
-                            : static_cast<float>(components.skew[0]);
-    if (!initialized) {
-      firstPerspective = perspective;
-      firstSkewX = skewX;
-      initialized = true;
-    } else if (!SameChannelValue(perspective, firstPerspective) ||
-               !SameChannelValue(skewX, firstSkewX)) {
-      return false;
-    }
-    if (!HasSingleRotationAxis(rotationDegrees, &rotationAxis)) {
-      return false;
-    }
-  }
-  return true;
+  return std::abs(dot) / (lengthFirst * lengthSecond);
 }
 
 // Decomposes a 4x4 pose into the same P * T * R * K * S function list the component channels emit,
@@ -208,6 +151,7 @@ bool CanDecomposeMatrix3DChannel(const Channel* channel, const Layer* hostLayer)
 // as its own forward and trailing translate pair so the browser interpolates the un-anchored body;
 // the output is only used when the rounded functions reproduce the anchored matrix.
 std::string FormatDecomposedMatrix3DCss(const Matrix3D& matrix, const Point& anchor, float anchorZ,
+                                        const Matrix3DFunctionsShape* fixedShape,
                                         Matrix3DAngleState* angleState) {
   const auto anchored = ApplyAnchorToMatrix(matrix, anchor, anchorZ);
   Matrix3DComponents components = {};
@@ -221,8 +165,12 @@ std::string FormatDecomposedMatrix3DCss(const Matrix3D& matrix, const Point& anc
     rotationDegrees[i] =
         UnwrapMatrixAngle(raw, angleState != nullptr ? &nextState.axes[i] : nullptr);
   }
+  const auto shape = fixedShape != nullptr ? *fixedShape
+                                           : DeriveMatrix3DFunctionsShape(
+                                                 components, rotationDegrees, anchor, anchorZ);
   std::string css;
-  if (!BuildMatrix3DFunctionsCSS(components, rotationDegrees, anchor, anchorZ, anchored, &css)) {
+  if (!BuildMatrix3DFunctionsCSS(components, rotationDegrees, anchor, anchorZ, anchored, shape,
+                                 &css)) {
     return Matrix3DToCSS(anchored);
   }
   if (angleState != nullptr) {
@@ -236,16 +184,105 @@ std::string FormatDecomposedMatrix3DCss(const Matrix3D& matrix, const Point& anc
 
 }  // namespace
 
+Matrix3DChannelPlan BuildMatrix3DChannelPlan(const Channel* channel, const Layer* hostLayer) {
+  Matrix3DChannelPlan plan = {};
+  if (channel == nullptr || channel->valueType() != ChannelValueType::Matrix3D ||
+      hostLayer == nullptr) {
+    return plan;
+  }
+  const auto* typed = static_cast<const TypedChannel<Matrix3D>*>(channel);
+  const auto& keys = typed->keyframes;
+  if (keys.empty()) {
+    return plan;
+  }
+  Matrix3DFunctionsShape shape = {};
+  bool initialized = false;
+  bool uniformScale = true;
+  float firstPerspective = 0.0f;
+  float firstSkewX = 0.0f;
+  int rotationAxis = -1;
+  Quaternion previousRotation = {0, 0, 0, 1};
+  bool hasPreviousRotation = false;
+  for (const auto& key : keys) {
+    Matrix3DComponents components = {};
+    if (!Matrix3DComponentsFromMatrix(key.value, &components)) {
+      return plan;
+    }
+    const float rotationDegrees[3] = {static_cast<float>(components.rotation[0]),
+                                      static_cast<float>(components.rotation[1]),
+                                      static_cast<float>(components.rotation[2])};
+    const auto anchored = ApplyAnchorToMatrix(key.value, hostLayer->anchor, hostLayer->anchorZ);
+    const auto keyShape = DeriveMatrix3DFunctionsShape(components, rotationDegrees,
+                                                       hostLayer->anchor, hostLayer->anchorZ);
+    std::string css;
+    if (!BuildMatrix3DFunctionsCSS(components, rotationDegrees, hostLayer->anchor,
+                                   hostLayer->anchorZ, anchored, keyShape, &css)) {
+      return plan;
+    }
+    const float perspective = FloatNearlyZero(static_cast<float>(components.perspective))
+                                  ? 0.0f
+                                  : static_cast<float>(components.perspective);
+    const float skewX = FloatNearlyZero(static_cast<float>(components.skew[0]))
+                            ? 0.0f
+                            : static_cast<float>(components.skew[0]);
+    if (!initialized) {
+      firstPerspective = perspective;
+      firstSkewX = skewX;
+      initialized = true;
+    } else if (!SameChannelValue(perspective, firstPerspective) ||
+               !SameChannelValue(skewX, firstSkewX)) {
+      return plan;
+    }
+    int keyAxis = -1;
+    for (int i = 0; i < 3; ++i) {
+      if (keyShape.rotation[i]) {
+        if (keyAxis != -1) {
+          return plan;
+        }
+        keyAxis = i;
+      }
+    }
+    if (keyAxis != -1) {
+      if (rotationAxis != -1 && rotationAxis != keyAxis) {
+        return plan;
+      }
+      rotationAxis = keyAxis;
+    }
+    const auto rotation =
+        QuaternionFromEulerXYZDegrees(rotationDegrees[0], rotationDegrees[1], rotationDegrees[2]);
+    if (hasPreviousRotation && QuaternionAbsDot(previousRotation, rotation) <= 1.0e-4) {
+      return plan;
+    }
+    previousRotation = rotation;
+    hasPreviousRotation = true;
+    shape.perspective = shape.perspective || keyShape.perspective;
+    shape.translate = shape.translate || keyShape.translate;
+    for (int i = 0; i < 3; ++i) {
+      shape.rotation[i] = shape.rotation[i] || keyShape.rotation[i];
+    }
+    shape.skewX = shape.skewX || keyShape.skewX;
+    shape.scale = shape.scale || keyShape.scale;
+    shape.scale3d = shape.scale3d || keyShape.scale3d;
+    if (keyShape.scale && !keyShape.uniformScale) {
+      uniformScale = false;
+    }
+  }
+  shape.uniformScale = shape.scale && !shape.scale3d && uniformScale;
+  plan.decomposable = true;
+  plan.shape = shape;
+  return plan;
+}
+
 void EmitStaticMatrix3DCssAtFrame(const Layer& hostLayer, std::string& decls,
                                   Matrix3DAngleState* matrix3DAngle) {
   AppendCssDecl(decls, "transform",
                 FormatDecomposedMatrix3DCss(hostLayer.matrix3D, hostLayer.anchor, hostLayer.anchorZ,
-                                            matrix3DAngle));
+                                            nullptr, matrix3DAngle));
 }
 
 void EmitTransform3DCssAtFrame(const DomTargetBundle& bundle, const BundleChannelSet& chSet,
                                const Layer* hostLayer, Frame t, std::string& decls,
-                               bool& needsZeroOrigin, Matrix3DAngleState* matrix3DAngle) {
+                               bool& needsZeroOrigin, Matrix3DChannelState* matrix3DState) {
   // PAGX composes P * T * T(anchor) * L * T(-anchor), with the projection outermost. A CSS function
   // list in the same order reproduces it exactly: `perspective()` is the projection, the anchor is
   // spelled out as a translate pair so no transform-origin conjugation applies, and the pose
@@ -255,12 +292,12 @@ void EmitTransform3DCssAtFrame(const DomTargetBundle& bundle, const BundleChanne
   if (chSet.layerMatrix3DCh != nullptr) {
     Matrix3D matrix = EvalMatrix3DChannel(chSet.layerMatrix3DCh, t, hostLayer->matrix3D);
     const auto anchored = ApplyAnchorToMatrix(matrix, hostLayer->anchor, hostLayer->anchorZ);
-    if (!CanDecomposeMatrix3DChannel(chSet.layerMatrix3DCh, hostLayer)) {
+    if (matrix3DState == nullptr || !matrix3DState->plan.decomposable) {
       AppendCssDecl(decls, "transform", Matrix3DToCSS(anchored));
     } else {
       AppendCssDecl(decls, "transform",
                     FormatDecomposedMatrix3DCss(matrix, hostLayer->anchor, hostLayer->anchorZ,
-                                                matrix3DAngle));
+                                                &matrix3DState->plan.shape, &matrix3DState->angle));
     }
     needsZeroOrigin = true;
     return;

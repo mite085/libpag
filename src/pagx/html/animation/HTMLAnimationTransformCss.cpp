@@ -476,7 +476,7 @@ Point TranslationBase(const Layer* hostLayer) {
 
 void EmitTransformCssAtFrame(const DomTargetBundle& bundle, const BundleChannelSet& chSet, Frame t,
                              std::string& decls, bool& needsZeroOrigin,
-                             MatrixAngleState* matrixAngle, Matrix3DAngleState* matrix3DAngle) {
+                             MatrixAngleState* matrixAngle, Matrix3DChannelState* matrix3DState) {
   if ((chSet.textAnchorXCh != nullptr || chSet.textAnchorYCh != nullptr) && bundle.hasTextOrigin &&
       bundle.primaryHost != nullptr && bundle.primaryHost->nodeType() == NodeType::Text) {
     // Text.x / Text.y feed the layout anchor, so the tag keeps its position:absolute placement and
@@ -513,12 +513,13 @@ void EmitTransformCssAtFrame(const DomTargetBundle& bundle, const BundleChannelS
   // measured: a layer with matrix3D and a rotation channel exported a pure spin).
   if (hostLayer != nullptr && !hostLayer->matrix3D.isIdentity() &&
       chSet.layerMatrix3DCh == nullptr) {
-    EmitStaticMatrix3DCssAtFrame(*hostLayer, decls, matrix3DAngle);
+    EmitStaticMatrix3DCssAtFrame(*hostLayer, decls,
+                                 matrix3DState != nullptr ? &matrix3DState->angle : nullptr);
     needsZeroOrigin = true;
     return;
   }
   if (has3DChannel && hostLayer != nullptr) {
-    EmitTransform3DCssAtFrame(bundle, chSet, hostLayer, t, decls, needsZeroOrigin, matrix3DAngle);
+    EmitTransform3DCssAtFrame(bundle, chSet, hostLayer, t, decls, needsZeroOrigin, matrix3DState);
     return;
   }
   EmitTransform2DCssAtFrame(bundle, chSet, hostLayer, t, decls, needsZeroOrigin, matrixAngle);

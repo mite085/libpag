@@ -94,9 +94,23 @@ std::string MatrixTransformToCSS(const Matrix& m);
 std::string DecomposeMatrixToCSS(const Matrix& m);
 std::string Matrix3DToCSS(const Matrix3D& m);
 std::string Matrix3DTransformToCSS(const Matrix3D& m);
+
+struct Matrix3DFunctionsShape {
+  bool perspective = false;
+  bool translate = false;
+  bool rotation[3] = {false, false, false};
+  bool skewX = false;
+  bool scale = false;
+  bool scale3d = false;
+  bool uniformScale = false;
+};
+
+Matrix3DFunctionsShape DeriveMatrix3DFunctionsShape(const Matrix3DComponents& components,
+                                                    const float rotationDegrees[3],
+                                                    const Point& anchor, float anchorZ);
 bool BuildMatrix3DFunctionsCSS(const Matrix3DComponents& components, const float rotationDegrees[3],
                                const Point& anchor, float anchorZ, const Matrix3D& target,
-                               std::string* css);
+                               const Matrix3DFunctionsShape& shape, std::string* css);
 const char* BlendModeToMixBlendMode(BlendMode mode);
 
 std::string LayerTransformCSS(const Layer* layer);

@@ -19,11 +19,13 @@
 #pragma once
 
 #include <string>
+#include "pagx/html/HTMLWriter.h"
 #include "pagx/nodes/Keyframe.h"
 #include "pagx/types/Point.h"
 
 namespace pagx {
 
+class Channel;
 class Layer;
 
 namespace html_animation {
@@ -47,6 +49,18 @@ struct Matrix3DAngleState {
   MatrixAngleState axes[3] = {};
 };
 
+struct Matrix3DChannelPlan {
+  bool decomposable = false;
+  Matrix3DFunctionsShape shape = {};
+};
+
+struct Matrix3DChannelState {
+  Matrix3DChannelPlan plan = {};
+  Matrix3DAngleState angle = {};
+};
+
+Matrix3DChannelPlan BuildMatrix3DChannelPlan(const Channel* channel, const Layer* hostLayer);
+
 // Adds `rawDegrees` to the running angle when the stopped value crossed the +/-180 boundary, so
 // the function list keeps the direction of the step.
 float UnwrapMatrixAngle(float rawDegrees, MatrixAngleState* angleState);
@@ -69,7 +83,7 @@ Point TranslationBase(const Layer* hostLayer);
  */
 void EmitTransformCssAtFrame(const DomTargetBundle& bundle, const BundleChannelSet& chSet, Frame t,
                              std::string& decls, bool& needsZeroOrigin,
-                             MatrixAngleState* matrixAngle, Matrix3DAngleState* matrix3DAngle);
+                             MatrixAngleState* matrixAngle, Matrix3DChannelState* matrix3DState);
 
 // 3D half of the assembly, implemented in HTMLAnimationTransform3DCss.cpp.
 
@@ -80,7 +94,7 @@ void EmitStaticMatrix3DCssAtFrame(const Layer& hostLayer, std::string& decls,
 // The function list of a layer driven by rotation.x/y, z, perspective or anchor.z.
 void EmitTransform3DCssAtFrame(const DomTargetBundle& bundle, const BundleChannelSet& chSet,
                                const Layer* hostLayer, Frame t, std::string& decls,
-                               bool& needsZeroOrigin, Matrix3DAngleState* matrix3DAngle);
+                               bool& needsZeroOrigin, Matrix3DChannelState* matrix3DState);
 
 }  // namespace html_animation
 }  // namespace pagx

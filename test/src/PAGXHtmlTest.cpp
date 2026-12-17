@@ -7865,7 +7865,7 @@ CLI_TEST(PAGXHtmlTest, AnimationLayerMatrix3DChannelValue) {
   EXPECT_NE(first.find("translate3d(120px, 60px, 0)"), std::string::npos) << first;
   EXPECT_NE(last.find("translate3d(120px, 60px, 0)"), std::string::npos) << last;
   EXPECT_NE(last.find("rotateY("), std::string::npos) << last;
-  EXPECT_EQ(first.find("rotateY("), std::string::npos) << first;
+  EXPECT_NE(first.find("rotateY(0deg)"), std::string::npos) << first;
   EXPECT_NE(first, last);
 }
 
@@ -8095,6 +8095,36 @@ CLI_TEST(PAGXHtmlTest, AnimationMatrix3DChannelShortPerspectiveFallsBackToMatrix
   ASSERT_FALSE(rule.empty()) << html;
   EXPECT_NE(rule.find("matrix3d("), std::string::npos) << rule;
   EXPECT_EQ(rule.find("perspective("), std::string::npos) << rule;
+}
+
+CLI_TEST(PAGXHtmlTest, AnimationMatrix3DChannelHalfTurnFallsBackToMatrix3D) {
+  const char* xml = R"(<pagx width="320" height="200">
+    <Layer id="halfTurnBox" x="120" y="60" width="80" height="80">
+      <Path data="M 8,12 L 72,34 L 24,72 Z"/>
+      <Fill color="#4F46E5"/>
+    </Layer>
+    <Animations>
+      <Animation id="halfTurn" duration="60" frameRate="60" loop="once">
+        <Object target="halfTurnBox">
+          <Channel name="matrix3D" type="matrix3D">
+            <Key time="0" value="-0.5,-0.866025404,0,0,0.866025404,-0.5,0,0,0,0,1,0,0,0,0,1" interpolation="linear"/>
+            <Key time="60" value="0.5,0.866025404,0,0,-0.866025404,0.5,0,0,0,0,1,0,0,0,0,1"/>
+          </Channel>
+        </Object>
+      </Animation>
+    </Animations>
+  </pagx>)";
+
+  pagx::HTMLExportOptions options;
+  options.extractStyleSheet = false;
+  auto html = LoadXMLAndConvert(xml, options);
+  ASSERT_FALSE(html.empty());
+  auto rule = KeyframesRuleNamed(html, "pagx_halfTurnBox_0");
+  ASSERT_FALSE(rule.empty()) << html;
+  // A half turn has no shortest arc, and the runtime's quaternion sign choice need not match a
+  // linearly unwrapped Euler angle, so the channel must keep the raw matrix for browser slerp.
+  EXPECT_NE(rule.find("matrix3d("), std::string::npos) << rule;
+  EXPECT_EQ(rule.find("rotateZ("), std::string::npos) << rule;
 }
 
 // RoundCorner radius rounds the geometry in place, so a CSS equivalent has to rebuild the path:
@@ -8593,6 +8623,10 @@ CLI_TEST(PAGXHtmlTest, StaticLossyMatrixDecompositionFallsBackToMatrix) {
       <Rectangle position="40,40" size="80,80"/>
       <Fill color="#0000FF"/>
     </Layer>
+    <Layer id="tinyDet" x="0" y="80" width="80" height="80" matrix="1,0,2,0.00004,0,0">
+      <Rectangle position="40,40" size="80,80"/>
+      <Fill color="#FF00FF"/>
+    </Layer>
   </pagx>)";
 
   pagx::HTMLExportOptions options;
@@ -8602,14 +8636,36 @@ CLI_TEST(PAGXHtmlTest, StaticLossyMatrixDecompositionFallsBackToMatrix) {
   auto rankOneTag = FindTagContaining(html, "id=\"rankOne\"");
   auto nearSingularTag = FindTagContaining(html, "id=\"nearSingular\"");
   auto amplifiedShearTag = FindTagContaining(html, "id=\"amplifiedShear\"");
+  auto tinyDetTag = FindTagContaining(html, "id=\"tinyDet\"");
   ASSERT_FALSE(rankOneTag.empty()) << html;
   ASSERT_FALSE(nearSingularTag.empty()) << html;
   ASSERT_FALSE(amplifiedShearTag.empty()) << html;
+  ASSERT_FALSE(tinyDetTag.empty()) << html;
   EXPECT_NE(rankOneTag.find("transform:matrix(1,0,2,0,0,0)"), std::string::npos) << rankOneTag;
-  EXPECT_NE(nearSingularTag.find("transform:matrix(1,0,2,0.0001,0,0)"), std::string::npos)
+  EXPECT_NE(nearSingularTag.find("transform:matrix(1,0,2,9.99999975e-05,0,0)"), std::string::npos)
       << nearSingularTag;
-  EXPECT_NE(amplifiedShearTag.find("transform:matrix(1,0,0.2,1000,0,0)"), std::string::npos)
+  EXPECT_NE(amplifiedShearTag.find("transform:matrix(1,0,0.200000003,1000,0,0)"), std::string::npos)
       << amplifiedShearTag;
+  EXPECT_NE(tinyDetTag.find("transform:matrix(1,0,2,3.9999999e-05,0,0)"), std::string::npos)
+      << tinyDetTag;
+}
+
+CLI_TEST(PAGXHtmlTest, StaticMatrix3DKeepsDistinctSmallScales) {
+  const char* xml = R"(<pagx width="200" height="120">
+    <Layer id="tinyScale" width="120" height="100" matrix3D="0.0000004,0,0,0,0,0.0000012,0,0,0,0,1,0,0,0,0,1">
+      <Rectangle position="60,50" size="120,100"/>
+      <Fill color="#287A9C"/>
+    </Layer>
+  </pagx>)";
+
+  pagx::HTMLExportOptions options;
+  options.extractStyleSheet = false;
+  auto html = LoadXMLAndConvert(xml, options, false);
+  ASSERT_FALSE(html.empty());
+  auto tag = FindTagContaining(html, "id=\"tinyScale\"");
+  ASSERT_FALSE(tag.empty()) << html;
+  EXPECT_NE(tag.find("transform:scale(4.00000005e-07, 1.20000004e-06)"), std::string::npos) << tag;
+  EXPECT_EQ(html.find("matrix3d("), std::string::npos) << html;
 }
 
 CLI_TEST(PAGXHtmlTest, StaticRepeaterCopyMatrixDecomposesToFunctions) {
@@ -11081,10 +11137,15 @@ CLI_TEST(PAGXHtmlTest, AnimationMatrix3DOnAnchoredLayerIsExported) {
   EXPECT_EQ(rule.find("matrix3d("), std::string::npos) << rule;
   EXPECT_NE(rule.find("rotateY("), std::string::npos) << rule;
   // The anchored matrix is the three-part list: translate(original + anchor), rotation, then
-  // translate(-anchor). At 100% the authored (120,60,0) plus anchor (40,40,0) gives the lead
-  // (160,100,0), and the trailing translate conjugates the 60 degree turn about Y. Asserting only
-  // the authored value would pass with or without the anchor, since the identity linear part
-  // leaves the translation untouched.
+  // translate(-anchor). Both stops keep the same function list, so the zero rotation must still be
+  // present at 0% or the browser falls back to matrix interpolation and drags the anchor.
+  auto startStop = rule.find("0% {");
+  ASSERT_NE(startStop, std::string::npos) << rule;
+  auto startStopDecls = rule.substr(startStop, rule.find('}', startStop) - startStop);
+  EXPECT_NE(startStopDecls.find("translate3d(160px, 100px, 0) rotateY(0deg)"), std::string::npos)
+      << startStopDecls;
+  EXPECT_NE(startStopDecls.find("translate3d(-40px, -40px, 0)"), std::string::npos)
+      << startStopDecls;
   auto endStop = rule.find("100% {");
   ASSERT_NE(endStop, std::string::npos) << rule;
   auto endStopDecls = rule.substr(endStop, rule.find('}', endStop) - endStop);
