@@ -8127,6 +8127,95 @@ CLI_TEST(PAGXHtmlTest, AnimationMatrix3DChannelHalfTurnFallsBackToMatrix3D) {
   EXPECT_EQ(rule.find("rotateZ("), std::string::npos) << rule;
 }
 
+CLI_TEST(PAGXHtmlTest, AnimationMatrix3DChannelAnchoredHalfTurnKeepsAnchorOutside) {
+  const char* xml = R"(<pagx width="320" height="200">
+    <Layer id="anchoredHalfTurn" width="120" height="100" anchor="50,0,0">
+      <Path data="M 8,12 L 72,34 L 24,72 Z"/>
+      <Fill color="#4F46E5"/>
+    </Layer>
+    <Animations>
+      <Animation id="halfTurn" duration="60" frameRate="60" loop="once">
+        <Object target="anchoredHalfTurn">
+          <Channel name="matrix3D" type="matrix3D">
+            <Key time="0" value="-0.5,-0.866025404,0,0,0.866025404,-0.5,0,0,0,0,1,0,0,0,0,1" interpolation="linear"/>
+            <Key time="60" value="0.5,0.866025404,0,0,-0.866025404,0.5,0,0,0,0,1,0,0,0,0,1"/>
+          </Channel>
+        </Object>
+      </Animation>
+    </Animations>
+  </pagx>)";
+
+  pagx::HTMLExportOptions options;
+  options.extractStyleSheet = false;
+  auto html = LoadXMLAndConvert(xml, options);
+  ASSERT_FALSE(html.empty());
+  auto rule = KeyframesRuleNamed(html, "pagx_anchoredHalfTurn_0");
+  ASSERT_FALSE(rule.empty()) << html;
+  EXPECT_NE(rule.find("translate3d(50px, 0, 0) "
+                      "matrix3d(-0.5,-0.866025388,0,0,0.866025388,-0.5,0,0,0,0,1,0,0,0,0,1) "
+                      "translate3d(-50px, 0, 0)"),
+            std::string::npos)
+      << rule;
+  EXPECT_NE(rule.find("translate3d(50px, 0, 0) "
+                      "matrix3d(0.5,0.866025388,0,0,-0.866025388,0.5,0,0,0,0,1,0,0,0,0,1) "
+                      "translate3d(-50px, 0, 0)"),
+            std::string::npos)
+      << rule;
+}
+
+CLI_TEST(PAGXHtmlTest, AnimationMatrix3DChannelSamplesSingularStopWithFunctions) {
+  const char* xml = R"(<pagx width="320" height="200">
+    <Layer id="reflectBox" width="120" height="100" anchor="50,0,0">
+      <Path data="M 8,12 L 72,34 L 24,72 Z"/>
+      <Fill color="#4F46E5"/>
+    </Layer>
+    <Animations>
+      <Animation id="reflect" duration="60" frameRate="60" loop="once">
+        <Object target="reflectBox">
+          <Channel name="matrix3D" type="matrix3D">
+            <Key time="0" value="1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1" interpolation="linear"/>
+            <Key time="60" value="0,1,0,0,-1,0,0,0,0,0,-1,0,0,0,0,1"/>
+          </Channel>
+          <Channel name="alpha" type="float">
+            <Key time="0" value="1" interpolation="linear"/>
+            <Key time="30" value="0.6" interpolation="linear"/>
+            <Key time="60" value="0.9"/>
+          </Channel>
+        </Object>
+      </Animation>
+    </Animations>
+  </pagx>)";
+
+  pagx::HTMLExportOptions options;
+  options.extractStyleSheet = false;
+  auto html = LoadXMLAndConvert(xml, options);
+  ASSERT_FALSE(html.empty());
+  auto rule = KeyframesRuleNamed(html, "pagx_reflectBox_0");
+  ASSERT_FALSE(rule.empty()) << html;
+  EXPECT_EQ(rule.find("matrix3d("), std::string::npos) << rule;
+  EXPECT_NE(rule.find("rotateZ(45deg) scale3d(1, 1, 0)"), std::string::npos) << rule;
+}
+
+CLI_TEST(PAGXHtmlTest, StaticMatrix3DShearToleranceIgnoresTranslationMagnitude) {
+  const char* xml = R"(<pagx width="320" height="200">
+    <Layer id="shearBox" width="120" height="100" matrix3D="1,0,0,0,2,4e-05,0,0,0,0,1,0,10000000,0,0,1">
+      <Path data="M 8,12 L 72,34 L 24,72 Z"/>
+      <Fill color="#4F46E5"/>
+    </Layer>
+  </pagx>)";
+
+  pagx::HTMLExportOptions options;
+  options.extractStyleSheet = false;
+  auto html = LoadXMLAndConvert(xml, options, false);
+  ASSERT_FALSE(html.empty());
+  auto tag = FindTagContaining(html, "id=\"shearBox\"");
+  ASSERT_FALSE(tag.empty()) << html;
+  EXPECT_NE(tag.find("matrix3d(1,0,0,0,2,3.9999999e-05,0,0,0,0,1,0,10000000,0,0,1)"),
+            std::string::npos)
+      << tag;
+  EXPECT_EQ(tag.find("skewX("), std::string::npos) << tag;
+}
+
 // RoundCorner radius rounds the geometry in place, so a CSS equivalent has to rebuild the path:
 // every stop carries a `d` with that frame's radius applied.
 CLI_TEST(PAGXHtmlTest, AnimationRoundCornerRadiusRebuildsPath) {
@@ -8666,6 +8755,54 @@ CLI_TEST(PAGXHtmlTest, StaticMatrix3DKeepsDistinctSmallScales) {
   ASSERT_FALSE(tag.empty()) << html;
   EXPECT_NE(tag.find("transform:scale(4.00000005e-07, 1.20000004e-06)"), std::string::npos) << tag;
   EXPECT_EQ(html.find("matrix3d("), std::string::npos) << html;
+}
+
+CLI_TEST(PAGXHtmlTest, StaticMatrix2DKeepsDistinctSmallScales) {
+  const char* xml = R"(<pagx width="200" height="120">
+    <Layer id="tinyScale2D" width="120" height="100" matrix="4e-7,0,0,1.2e-6,0,0">
+      <Rectangle position="60,50" size="120,100"/>
+      <Fill color="#287A9C"/>
+    </Layer>
+  </pagx>)";
+
+  pagx::HTMLExportOptions options;
+  options.extractStyleSheet = false;
+  auto html = LoadXMLAndConvert(xml, options, false);
+  ASSERT_FALSE(html.empty());
+  auto tag = FindTagContaining(html, "id=\"tinyScale2D\"");
+  ASSERT_FALSE(tag.empty()) << html;
+  EXPECT_NE(tag.find("transform:matrix(4.00000005e-07,0,0,1.20000004e-06,0,0)"), std::string::npos)
+      << tag;
+  EXPECT_EQ(html.find("scale(0)"), std::string::npos) << html;
+}
+
+CLI_TEST(PAGXHtmlTest, AnimationMatrixChannelSingularStopFallsBackToMatrix) {
+  const char* xml = R"(<pagx width="320" height="200">
+    <Layer id="thinAnim" width="120" height="100">
+      <Path data="M 8,12 L 72,34 L 24,72 Z"/>
+      <Fill color="#4F46E5"/>
+    </Layer>
+    <Animations>
+      <Animation id="thin" duration="60" frameRate="60" loop="once">
+        <Object target="thinAnim">
+          <Channel name="matrix" type="matrix">
+            <Key time="0" value="1,0,2,0.00004,0,0" interpolation="linear"/>
+            <Key time="60" value="1,0,2,0.0001,0,0"/>
+          </Channel>
+        </Object>
+      </Animation>
+    </Animations>
+  </pagx>)";
+
+  pagx::HTMLExportOptions options;
+  options.extractStyleSheet = false;
+  auto html = LoadXMLAndConvert(xml, options);
+  ASSERT_FALSE(html.empty());
+  auto rule = KeyframesRuleNamed(html, "pagx_thinAnim_0");
+  ASSERT_FALSE(rule.empty()) << html;
+  EXPECT_NE(rule.find("matrix(1,0,2,3.9999999e-05,0,0)"), std::string::npos) << rule;
+  EXPECT_NE(rule.find("matrix(1,0,2,9.99999975e-05,0,0)"), std::string::npos) << rule;
+  EXPECT_EQ(rule.find("skewX("), std::string::npos) << rule;
 }
 
 CLI_TEST(PAGXHtmlTest, StaticRepeaterCopyMatrixDecomposesToFunctions) {

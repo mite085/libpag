@@ -90,9 +90,13 @@ std::string ColorToSVGHex(const Color& color);
 std::string ColorToRGBA(const Color& color, float extra = 1.0f);
 std::string CSSStops(const std::vector<ColorStop*>& stops);
 std::string MatrixToCSS(const Matrix& m);
+std::string PreciseMatrixToCSS(const Matrix& m);
+bool MatrixCoefficientMatches(double actual, double expected);
+bool AffineCoefficientMatches(double actual, double expected);
 std::string MatrixTransformToCSS(const Matrix& m);
 std::string DecomposeMatrixToCSS(const Matrix& m);
 std::string Matrix3DToCSS(const Matrix3D& m);
+std::string AnchoredMatrix3DToCSS(const Matrix3D& matrix, const Point& anchor, float anchorZ);
 std::string Matrix3DTransformToCSS(const Matrix3D& m);
 
 struct Matrix3DFunctionsShape {

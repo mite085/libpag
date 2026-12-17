@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <set>
 #include <string>
 #include "pagx/html/HTMLWriter.h"
 #include "pagx/nodes/Keyframe.h"
@@ -41,6 +42,7 @@ struct MatrixAngleState {
   bool hasPrevious = false;
   float previousRawDegrees = 0.0f;
   float previousDegrees = 0.0f;
+  bool matrixDecomposable = true;
 };
 
 // Per-rule bookkeeping for a 3D matrix channel. `DecomposeMatrix3D` reports each Euler angle inside
@@ -59,11 +61,15 @@ struct Matrix3DChannelState {
   Matrix3DAngleState angle = {};
 };
 
-Matrix3DChannelPlan BuildMatrix3DChannelPlan(const Channel* channel, const Layer* hostLayer);
+Matrix3DChannelPlan BuildMatrix3DChannelPlan(const BundleChannelSet& chSet, const Layer* hostLayer,
+                                             const std::set<Frame>& stopTimes);
 
 // Adds `rawDegrees` to the running angle when the stopped value crossed the +/-180 boundary, so
 // the function list keeps the direction of the step.
 float UnwrapMatrixAngle(float rawDegrees, MatrixAngleState* angleState);
+
+void PlanMatrix2DChannel(const BundleChannelSet& chSet, const Layer* hostLayer,
+                         const std::set<Frame>& stopTimes, MatrixAngleState* matrixAngle);
 
 /**
  * The slot an animated translation is measured from: the layer's resolved position, or the authored

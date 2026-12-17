@@ -461,32 +461,40 @@ static std::string CSSLengthText(double value, double* emitted) {
   return text + "px";
 }
 
-static bool CSSNumberMatches(float actual, float expected) {
-  const float scale = std::max(1.0f, std::max(std::abs(actual), std::abs(expected)));
-  return std::abs(actual - expected) <= 1.0e-5f * scale;
+bool MatrixCoefficientMatches(double actual, double expected) {
+  const double scale = std::max(std::abs(actual), std::abs(expected));
+  return std::abs(actual - expected) <= 1.0e-5 * scale + 1.0e-7;
+}
+
+bool AffineCoefficientMatches(double actual, double expected) {
+  const double scale = std::max(std::abs(actual), std::abs(expected));
+  return std::abs(actual - expected) <= 5.0e-4 * scale + 1.0e-7;
 }
 
 static bool MatrixValuesMatch(const Matrix3D& actual, const Matrix3D& expected) {
-  double maxExpected = 0.0;
   for (int i = 0; i < 16; ++i) {
-    maxExpected = std::max(maxExpected, static_cast<double>(std::abs(expected.values[i])));
-  }
-  const double floor = 1.0e-8 * std::max(1.0, maxExpected);
-  for (int i = 0; i < 16; ++i) {
-    const double a = actual.values[i];
-    const double e = expected.values[i];
-    const double scale = std::max(std::abs(a), std::abs(e));
-    if (std::abs(a - e) > 1.0e-5 * scale + floor) {
+    if (!MatrixCoefficientMatches(actual.values[i], expected.values[i])) {
       return false;
     }
   }
   return true;
 }
 
-static std::string PreciseMatrixToCSS(const Matrix& m) {
+std::string PreciseMatrixToCSS(const Matrix& m) {
   return "matrix(" + Matrix3DValueToString(m.a) + ',' + Matrix3DValueToString(m.b) + ',' +
          Matrix3DValueToString(m.c) + ',' + Matrix3DValueToString(m.d) + ',' +
          Matrix3DValueToString(m.tx) + ',' + Matrix3DValueToString(m.ty) + ')';
+}
+
+static float ParseCSSFloat(const std::string& text) {
+  return static_cast<float>(std::strtod(text.c_str(), nullptr));
+}
+
+static bool AffineValuesMatch(const Matrix& m, float a, float b, float c, float d, float tx,
+                              float ty) {
+  return AffineCoefficientMatches(a, m.a) && AffineCoefficientMatches(b, m.b) &&
+         AffineCoefficientMatches(c, m.c) && AffineCoefficientMatches(d, m.d) &&
+         AffineCoefficientMatches(tx, m.tx) && AffineCoefficientMatches(ty, m.ty);
 }
 
 static void AppendCSSFunction(std::string& css, const std::string& function) {
@@ -546,8 +554,9 @@ std::string DecomposeMatrixToCSS(const Matrix& m) {
   float rtx = 0.0f;
   float rty = 0.0f;
   RecomposeAffine(emitted, &ra, &rb, &rc, &rd, &rtx, &rty);
-  if (!CSSNumberMatches(ra, m.a) || !CSSNumberMatches(rb, m.b) || !CSSNumberMatches(rc, m.c) ||
-      !CSSNumberMatches(rd, m.d) || !CSSNumberMatches(rtx, m.tx) || !CSSNumberMatches(rty, m.ty)) {
+  if (!AffineCoefficientMatches(ra, m.a) || !AffineCoefficientMatches(rb, m.b) ||
+      !AffineCoefficientMatches(rc, m.c) || !AffineCoefficientMatches(rd, m.d) ||
+      !AffineCoefficientMatches(rtx, m.tx) || !AffineCoefficientMatches(rty, m.ty)) {
     return PreciseMatrixToCSS(m);
   }
   return r;
@@ -562,9 +571,18 @@ std::string MatrixTransformToCSS(const Matrix& m) {
                            FloatNearlyZero(m.c) && FloatNearlyZero(m.d - 1.0f);
   if (isPureTranslation) {
     if (!hasTranslate) {
-      return {};
+      if (AffineValuesMatch(m, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f)) {
+        return {};
+      }
+    } else {
+      auto translateX = CssFloatToString(m.tx);
+      auto translateY = CssFloatToString(m.ty);
+      std::string r = "translate(" + translateX + "px," + translateY + "px)";
+      if (AffineValuesMatch(m, 1.0f, 0.0f, 0.0f, 1.0f, ParseCSSFloat(translateX),
+                            ParseCSSFloat(translateY))) {
+        return r;
+      }
     }
-    return "translate(" + CssFloatToString(m.tx) + "px," + CssFloatToString(m.ty) + "px)";
   }
 
   // Uniform scale + rotation: matrix has the form [a, b, -b, a] (i.e. a==d, b==-c).
@@ -591,7 +609,23 @@ std::string MatrixTransformToCSS(const Matrix& m) {
       r += "scale(" + CssFloatToString(s) + ")";
     }
     if (!r.empty()) {
-      return r;
+      const float emittedTX = hasTranslate ? ParseCSSFloat(CssFloatToString(m.tx)) : 0.0f;
+      const float emittedTY = hasTranslate ? ParseCSSFloat(CssFloatToString(m.ty)) : 0.0f;
+      const float emittedAngle =
+          FloatNearlyZero(angle) ? 0.0f : ParseCSSFloat(CssFloatToString(angle));
+      const float emittedScale =
+          FloatNearlyZero(s - 1.0f) ? 1.0f : ParseCSSFloat(CssFloatToString(s));
+      DecomposedMatrix emitted = {};
+      emitted.translateX = emittedTX;
+      emitted.translateY = emittedTY;
+      emitted.rotation = emittedAngle * static_cast<float>(M_PI) / 180.0f;
+      emitted.scaleX = emittedScale;
+      emitted.scaleY = emittedScale;
+      float ra = 1.0f, rb = 0.0f, rc = 0.0f, rd = 1.0f, rtx = 0.0f, rty = 0.0f;
+      RecomposeAffine(emitted, &ra, &rb, &rc, &rd, &rtx, &rty);
+      if (AffineValuesMatch(m, ra, rb, rc, rd, rtx, rty)) {
+        return r;
+      }
     }
   }
 
@@ -619,7 +653,16 @@ std::string MatrixTransformToCSS(const Matrix& m) {
       }
     }
     if (!r.empty()) {
-      return r;
+      const float emittedTX = hasTranslate ? ParseCSSFloat(CssFloatToString(m.tx)) : 0.0f;
+      const float emittedTY = hasTranslate ? ParseCSSFloat(CssFloatToString(m.ty)) : 0.0f;
+      float emittedScaleX = sxOne ? 1.0f : ParseCSSFloat(CssFloatToString(m.a));
+      float emittedScaleY = syOne ? 1.0f : ParseCSSFloat(CssFloatToString(m.d));
+      if (!sxOne && !syOne && FloatNearlyZero(m.a - m.d)) {
+        emittedScaleY = emittedScaleX;
+      }
+      if (AffineValuesMatch(m, emittedScaleX, 0.0f, 0.0f, emittedScaleY, emittedTX, emittedTY)) {
+        return r;
+      }
     }
   }
 
@@ -642,6 +685,26 @@ std::string Matrix3DToCSS(const Matrix3D& m) {
   }
   r += ')';
   return r;
+}
+
+std::string AnchoredMatrix3DToCSS(const Matrix3D& matrix, const Point& anchor, float anchorZ) {
+  if (anchor.x == 0.0f && anchor.y == 0.0f && anchorZ == 0.0f) {
+    return Matrix3DToCSS(matrix);
+  }
+  double emittedX = 0.0;
+  double emittedY = 0.0;
+  double emittedZ = 0.0;
+  auto leadX = CSSLengthText(anchor.x, &emittedX);
+  auto leadY = CSSLengthText(anchor.y, &emittedY);
+  auto leadZ = CSSLengthText(anchorZ, &emittedZ);
+  auto tailX = CSSLengthText(-anchor.x, &emittedX);
+  auto tailY = CSSLengthText(-anchor.y, &emittedY);
+  auto tailZ = CSSLengthText(-anchorZ, &emittedZ);
+  std::string css;
+  AppendCSSFunction(css, "translate3d(" + leadX + ", " + leadY + ", " + leadZ + ")");
+  AppendCSSFunction(css, Matrix3DToCSS(matrix));
+  AppendCSSFunction(css, "translate3d(" + tailX + ", " + tailY + ", " + tailZ + ")");
+  return css;
 }
 
 Matrix3DFunctionsShape DeriveMatrix3DFunctionsShape(const Matrix3DComponents& components,

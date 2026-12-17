@@ -17,6 +17,8 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "pagx/html/animation/HTMLAnimationTransformCss.h"
+#include <cmath>
+#include <cstdlib>
 #include <string>
 #include "base/utils/MathUtil.h"
 #include "pagx/html/HTMLWriter.h"
@@ -28,6 +30,7 @@
 #include "pagx/nodes/Layer.h"
 #include "pagx/nodes/Text.h"
 #include "pagx/runtime/KeyframeEvaluatorImpl.h"
+#include "pagx/runtime/MatrixDecompose.h"
 #include "pagx/utils/StringParser.h"
 
 namespace pagx {
@@ -108,24 +111,91 @@ bool ChannelMatrixPivot(const Channel* channel, Point* pivot) {
 // Both the layer anchor and a fixed-point channel are spelled as translations *around* the
 // interpolated body, never mixed into it: baking either one into the endpoint translation is what
 // drags the centre of a rotation along a chord between stops.
-std::string FormatDecomposedMatrixCss(const Matrix& matrix, const Point& anchor, const Point* pivot,
-                                      MatrixAngleState* angleState) {
+static float ParseCSSFloatValue(const std::string& text) {
+  return static_cast<float>(std::strtod(text.c_str(), nullptr));
+}
+
+static bool AffineTranslationMatches(float actual, float expected, float linearScale) {
+  const double scale = std::max(
+      static_cast<double>(linearScale),
+      std::max(static_cast<double>(std::abs(actual)), static_cast<double>(std::abs(expected))));
+  return std::abs(static_cast<double>(actual) - expected) <= 5.0e-4 * scale + 1.0e-7;
+}
+
+std::string FormatRawAnchoredMatrix2DCSS(const Matrix& matrix, const Point& anchor) {
+  auto anchorX = CssFloatToString(anchor.x);
+  auto anchorY = CssFloatToString(anchor.y);
+  auto tailX = CssFloatToString(-anchor.x);
+  auto tailY = CssFloatToString(-anchor.y);
+  return "translate(" + anchorX + "px, " + anchorY + "px) " + PreciseMatrixToCSS(matrix) +
+         " translate(" + tailX + "px, " + tailY + "px)";
+}
+
+bool BuildDecomposedMatrixCss(const Matrix& matrix, const Point& anchor, const Point* pivot,
+                              MatrixAngleState* angleState, std::string* result) {
   auto components = DecomposeAffine(matrix.a, matrix.b, matrix.c, matrix.d, matrix.tx, matrix.ty);
   static constexpr float RadiansToDegrees = 57.29577951308232f;
-  const float degrees = UnwrapMatrixAngle(components.rotation * RadiansToDegrees, angleState);
+  MatrixAngleState nextState = angleState != nullptr ? *angleState : MatrixAngleState{};
+  const float degrees = UnwrapMatrixAngle(components.rotation * RadiansToDegrees,
+                                          angleState != nullptr ? &nextState : nullptr);
   Point lead = pivot != nullptr ? *pivot : Point{components.translateX, components.translateY};
   Point tail = pivot != nullptr ? Point{-pivot->x, -pivot->y} : Point{0.0f, 0.0f};
   lead.x += anchor.x;
   lead.y += anchor.y;
   tail.x -= anchor.x;
   tail.y -= anchor.y;
-  std::string transform = "translate(" + CssFloatToString(lead.x) + "px, " +
-                          CssFloatToString(lead.y) + "px) rotate(" + CssFloatToString(degrees) +
-                          "deg) skewX(" + CssFloatToString(components.skew * RadiansToDegrees) +
-                          "deg) scale(" + CssFloatToString(components.scaleX) + ", " +
-                          CssFloatToString(components.scaleY) + ") translate(" +
-                          CssFloatToString(tail.x) + "px, " + CssFloatToString(tail.y) + "px)";
-  return transform;
+  auto leadXText = CssFloatToString(lead.x);
+  auto leadYText = CssFloatToString(lead.y);
+  auto degreesText = CssFloatToString(degrees);
+  auto skewText = CssFloatToString(components.skew * RadiansToDegrees);
+  auto scaleXText = CssFloatToString(components.scaleX);
+  auto scaleYText = CssFloatToString(components.scaleY);
+  auto tailXText = CssFloatToString(tail.x);
+  auto tailYText = CssFloatToString(tail.y);
+  DecomposedMatrix emitted = {};
+  const float wrappedDegrees = std::remainder(ParseCSSFloatValue(degreesText), 360.0f);
+  const float wrappedSkew = std::remainder(ParseCSSFloatValue(skewText), 180.0f);
+  emitted.rotation = wrappedDegrees * static_cast<float>(M_PI) / 180.0f;
+  emitted.skew = wrappedSkew * static_cast<float>(M_PI) / 180.0f;
+  emitted.scaleX = ParseCSSFloatValue(scaleXText);
+  emitted.scaleY = ParseCSSFloatValue(scaleYText);
+  float la = 1.0f, lb = 0.0f, lc = 0.0f, ld = 1.0f;
+  RecomposeAffine(emitted, &la, &lb, &lc, &ld, nullptr, nullptr);
+  const float leadX = ParseCSSFloatValue(leadXText);
+  const float leadY = ParseCSSFloatValue(leadYText);
+  const float tailX = ParseCSSFloatValue(tailXText);
+  const float tailY = ParseCSSFloatValue(tailYText);
+  const float totalX = leadX + la * tailX + lc * tailY;
+  const float totalY = leadY + lb * tailX + ld * tailY;
+  const float targetX = matrix.tx + anchor.x - (matrix.a * anchor.x + matrix.c * anchor.y);
+  const float targetY = matrix.ty + anchor.y - (matrix.b * anchor.x + matrix.d * anchor.y);
+  const float linearScale = std::max(std::max(std::abs(matrix.a), std::abs(matrix.b)),
+                                     std::max(std::abs(matrix.c), std::abs(matrix.d)));
+  if (!AffineCoefficientMatches(la, matrix.a) || !AffineCoefficientMatches(lb, matrix.b) ||
+      !AffineCoefficientMatches(lc, matrix.c) || !AffineCoefficientMatches(ld, matrix.d) ||
+      !AffineTranslationMatches(totalX, targetX, linearScale) ||
+      !AffineTranslationMatches(totalY, targetY, linearScale)) {
+    return false;
+  }
+  if (angleState != nullptr) {
+    *angleState = nextState;
+  }
+  *result = "translate(" + leadXText + "px, " + leadYText + "px) rotate(" + degreesText +
+            "deg) skewX(" + skewText + "deg) scale(" + scaleXText + ", " + scaleYText +
+            ") translate(" + tailXText + "px, " + tailYText + "px)";
+  return true;
+}
+
+std::string FormatDecomposedMatrixCss(const Matrix& matrix, const Point& anchor, const Point* pivot,
+                                      MatrixAngleState* angleState) {
+  if (angleState != nullptr && !angleState->matrixDecomposable) {
+    return FormatRawAnchoredMatrix2DCSS(matrix, anchor);
+  }
+  std::string css;
+  if (BuildDecomposedMatrixCss(matrix, anchor, pivot, angleState, &css)) {
+    return css;
+  }
+  return FormatRawAnchoredMatrix2DCSS(matrix, anchor);
 }
 
 // The per-frame values of the 2D Layer / Group pose chain, resolved in one place so every factor of
@@ -453,6 +523,38 @@ float UnwrapMatrixAngle(float rawDegrees, MatrixAngleState* angleState) {
     angleState->previousDegrees = degrees;
   }
   return degrees;
+}
+
+void PlanMatrix2DChannel(const BundleChannelSet& chSet, const Layer* hostLayer,
+                         const std::set<Frame>& stopTimes, MatrixAngleState* matrixAngle) {
+  if (matrixAngle == nullptr) {
+    return;
+  }
+  matrixAngle->matrixDecomposable = true;
+  if (chSet.matrixCh == nullptr) {
+    return;
+  }
+  MatrixAngleState state = {};
+  for (Frame stop : stopTimes) {
+    const Frame t = EvalFrameFor(chSet, stop);
+    const Matrix staticMatrix = hostLayer != nullptr ? hostLayer->matrix : Matrix::Identity();
+    const auto matrix = EvalMatrixChannel(chSet.matrixCh, t, staticMatrix);
+    Point anchor = {};
+    if (hostLayer != nullptr) {
+      anchor.x = EvalFloatChannel(chSet.anchorXCh, t, hostLayer->anchor.x);
+      anchor.y = EvalFloatChannel(chSet.anchorYCh, t, hostLayer->anchor.y);
+    }
+    Point pivot = {};
+    const Point* pivotRef = nullptr;
+    if (chSet.matrixCh->pivotInterpolation && ChannelMatrixPivot(chSet.matrixCh, &pivot)) {
+      pivotRef = &pivot;
+    }
+    std::string css;
+    if (!BuildDecomposedMatrixCss(matrix, anchor, pivotRef, &state, &css)) {
+      matrixAngle->matrixDecomposable = false;
+      return;
+    }
+  }
 }
 
 // The slot an animated translation is measured from: the layer's resolved position, or the authored

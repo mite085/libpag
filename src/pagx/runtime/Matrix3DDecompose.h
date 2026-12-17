@@ -425,6 +425,7 @@ inline Quaternion SlerpQuaternion(const Quaternion& first, const Quaternion& sec
           a.z * weightA + b.z * weightB, a.w * weightA + b.w * weightB};
 }
 
+inline bool ComposeMatrix3D(const DecomposedMatrix3D& value, Matrix3D* output);
 inline bool RecomposeMatrix3D(const DecomposedMatrix3D& value, Matrix3D* output);
 
 // Decomposes a 4x4 transform into perspective, translation, rotation, scale and skew (see
@@ -434,9 +435,11 @@ inline bool RecomposeMatrix3D(const DecomposedMatrix3D& value, Matrix3D* output)
 // is the [3][3] value. Gram-Schmidt orthogonalization of the upper 3x3 yields scale and skew, with
 // a negative determinant folded into the Z scale. Returns false if the matrix is non-finite or
 // singular, q[3] is near zero, a scale axis degenerates, or recomposing the result differs from
-// the normalized source by more than a relative 1e-5 in any value.
-inline bool DecomposeMatrix3D(const Matrix3D& source, DecomposedMatrix3D* output) {
-  if (output == nullptr || !IsInvertibleMatrix3D(source)) {
+// the normalized source by more than a relative 1e-5 in any value. `allowSingular` additionally
+// accepts a zero Z scale and recovers the Z rotation basis from the X and Y axes.
+inline bool DecomposeMatrix3D(const Matrix3D& source, DecomposedMatrix3D* output,
+                              bool allowSingular = false) {
+  if (output == nullptr || (!allowSingular && !IsInvertibleMatrix3D(source))) {
     return false;
   }
   double matrix[4][4] = {};
@@ -533,19 +536,27 @@ inline bool DecomposeMatrix3D(const Matrix3D& source, DecomposedMatrix3D* output
   result.skew[2] = Dot3(columns[1], columns[2]);
   SubtractScaled3(columns[2], columns[1], result.skew[2]);
   result.scale[2] = Length3(columns[2]);
-  if (result.scale[2] <= 1.0e-12) return false;
-  Scale3(columns[2], 1.0 / result.scale[2]);
-  result.skew[1] /= result.scale[2];
-  result.skew[2] /= result.scale[2];
-
   double orientation[3] = {columns[0][1] * columns[1][2] - columns[0][2] * columns[1][1],
                            columns[0][2] * columns[1][0] - columns[0][0] * columns[1][2],
                            columns[0][0] * columns[1][1] - columns[0][1] * columns[1][0]};
-  if (Dot3(orientation, columns[2]) < 0) {
-    result.scale[2] = -result.scale[2];
-    result.skew[1] = -result.skew[1];
-    result.skew[2] = -result.skew[2];
-    Scale3(columns[2], -1);
+  if (result.scale[2] <= 1.0e-12) {
+    if (!allowSingular) return false;
+    result.scale[2] = 0;
+    result.skew[1] = 0;
+    result.skew[2] = 0;
+    for (int i = 0; i < 3; ++i) {
+      columns[2][i] = orientation[i];
+    }
+  } else {
+    Scale3(columns[2], 1.0 / result.scale[2]);
+    result.skew[1] /= result.scale[2];
+    result.skew[2] /= result.scale[2];
+    if (Dot3(orientation, columns[2]) < 0) {
+      result.scale[2] = -result.scale[2];
+      result.skew[1] = -result.skew[1];
+      result.skew[2] = -result.skew[2];
+      Scale3(columns[2], -1);
+    }
   }
   double rotation[3][3] = {};
   for (int column = 0; column < 3; ++column) {
@@ -561,7 +572,8 @@ inline bool DecomposeMatrix3D(const Matrix3D& source, DecomposedMatrix3D* output
       normalizedMatrix.setRowColumn(row, column, static_cast<float>(normalizedSource[row][column]));
     }
   }
-  if (!RecomposeMatrix3D(result, &recomposed)) {
+  if (allowSingular ? !ComposeMatrix3D(result, &recomposed)
+                    : !RecomposeMatrix3D(result, &recomposed)) {
     return false;
   }
   for (int i = 0; i < 16; ++i) {
@@ -728,9 +740,10 @@ inline bool ComposeMatrix3DComponents(const Matrix3DComponents& components, Matr
 // EulerXYZDegreesFromQuaternion. The decomposition only yields an X skew, so skew y is 0. Returns
 // false if the matrix cannot be decomposed, its perspective is not a single Z distance, or it
 // carries a shear involving Z, which the components cannot express.
-inline bool Matrix3DComponentsFromMatrix(const Matrix3D& matrix, Matrix3DComponents* output) {
+inline bool Matrix3DComponentsFromMatrix(const Matrix3D& matrix, Matrix3DComponents* output,
+                                         bool allowSingular = false) {
   DecomposedMatrix3D value = {};
-  if (output == nullptr || !DecomposeMatrix3D(matrix, &value) ||
+  if (output == nullptr || !DecomposeMatrix3D(matrix, &value, allowSingular) ||
       !IsMatrix3DComponentRepresentable(value) || std::abs(value.skew[1]) > 1.0e-6 ||
       std::abs(value.skew[2]) > 1.0e-6) {
     return false;

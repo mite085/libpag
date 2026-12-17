@@ -343,11 +343,18 @@ std::string EmitBundleKeyframeStops(const DomTargetBundle& bundle, const BundleC
   // The stops are written in time order, so one state keeps a matrix channel's angle continuous
   // across them (see FormatDecomposedMatrixCss).
   MatrixAngleState matrixAngle = {};
+  if (chSet.matrixCh != nullptr) {
+    const Layer* hostLayer =
+        bundle.primaryHost != nullptr && bundle.primaryHost->nodeType() == NodeType::Layer
+            ? static_cast<const Layer*>(bundle.primaryHost)
+            : nullptr;
+    PlanMatrix2DChannel(chSet, hostLayer, stopTimes, &matrixAngle);
+  }
   Matrix3DChannelState matrix3DState = {};
   if (chSet.layerMatrix3DCh != nullptr && bundle.primaryHost != nullptr &&
       bundle.primaryHost->nodeType() == NodeType::Layer) {
-    matrix3DState.plan = BuildMatrix3DChannelPlan(chSet.layerMatrix3DCh,
-                                                  static_cast<const Layer*>(bundle.primaryHost));
+    matrix3DState.plan =
+        BuildMatrix3DChannelPlan(chSet, static_cast<const Layer*>(bundle.primaryHost), stopTimes);
   }
   for (Frame t : stopTimes) {
     float leftAlpha = 0.0f;
