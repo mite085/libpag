@@ -7166,6 +7166,39 @@ PAG_TEST(PAGXHTMLImporterTest, AnimationTransformChannelMatchesRuntimeMatrixPrio
   EXPECT_EQ(matrixChannel->keyframes.back().value.d, 1.0f);
 }
 
+PAG_TEST(PAGXHTMLImporterTest, InlineSvgDropsStaticBoundaryKeyframes) {
+  pagx::HTMLImporter::Options opts;
+  opts.autoNormalize = false;
+  auto doc = pagx::HTMLImporter::ParseString(R"HTML(
+    <html><head><style>
+      @keyframes fadeFill {
+        0% { fill-opacity: 0; }
+        50% { fill-opacity: 1; }
+        100% { fill-opacity: 1; }
+      }
+    </style></head>
+    <body style="width:200px;height:100px">
+      <svg width="100" height="100" viewBox="0 0 100 100">
+        <rect id="shape" width="20" height="20" fill="#000"
+          style="animation:fadeFill 1s linear infinite"/>
+      </svg>
+    </body></html>
+  )HTML",
+                                             opts);
+  ASSERT_NE(doc, nullptr);
+  ASSERT_EQ(doc->animations.size(), 1u);
+  auto* animation = static_cast<pagx::Animation*>(doc->animations.front());
+  auto* channel = FindChannel(animation, "alpha");
+  ASSERT_NE(channel, nullptr);
+  auto* alpha = static_cast<pagx::TypedChannel<float>*>(channel);
+  ASSERT_EQ(alpha->keyframes.size(), 2u);
+  EXPECT_EQ(alpha->keyframes.front().time, 0);
+  EXPECT_FLOAT_EQ(alpha->keyframes.front().value, 0.0f);
+  EXPECT_EQ(alpha->keyframes.back().time, 30);
+  EXPECT_FLOAT_EQ(alpha->keyframes.back().value, 1.0f);
+  EXPECT_FLOAT_EQ(std::get<float>(alpha->evaluateAt(pagx::Frame{45})), 1.0f);
+}
+
 PAG_TEST(PAGXHTMLImporterTest, InlineSvgTransformAnimationRestoresStaticTransform) {
   pagx::HTMLImporter::Options opts;
   opts.autoNormalize = false;
@@ -8135,6 +8168,94 @@ PAG_TEST(PAGXHTMLImporterTest, AnimationOnceNegativeDelayPreservesSharedEndAndTr
   EXPECT_FLOAT_EQ(std::get<float>(late->evaluateAt(pagx::Frame{61})), 0.25f);
 }
 
+PAG_TEST(PAGXHTMLImporterTest, AnimationDropsStaticBoundaryKeyframes) {
+  pagx::HTMLImporter::Options opts;
+  opts.autoNormalize = false;
+  auto doc = pagx::HTMLImporter::ParseString(R"HTML(
+    <html><head><style>
+      @keyframes fadeIn {
+        0% { opacity: 0; }
+        3.8462% { opacity: 1; }
+        100% { opacity: 1; }
+      }
+      @keyframes delayed {
+        0% { opacity: 0; }
+        3.8462% { opacity: 0; }
+        7.6923% { opacity: 1; }
+        100% { opacity: 1; }
+      }
+    </style></head>
+    <body style="width:100px;height:100px">
+      <div id="enter" style="width:10px;height:10px;animation:fadeIn 26s linear infinite"></div>
+      <div id="late" style="width:10px;height:10px;animation:delayed 26s linear infinite"></div>
+    </body></html>
+  )HTML",
+                                             opts);
+  ASSERT_NE(doc, nullptr);
+  auto* enterAnim = FindAnimationOwningTarget(doc.get(), "enter");
+  ASSERT_NE(enterAnim, nullptr);
+  EXPECT_EQ(enterAnim->duration, 1560);
+  auto* enter =
+      FindTypedChannelOnTarget<float>(enterAnim, "enter", "alpha", pagx::ChannelValueType::Float);
+  ASSERT_NE(enter, nullptr);
+  ASSERT_EQ(enter->keyframes.size(), 2u);
+  EXPECT_EQ(enter->keyframes.front().time, 0);
+  EXPECT_FLOAT_EQ(enter->keyframes.front().value, 0.0f);
+  EXPECT_EQ(enter->keyframes.back().time, 60);
+  EXPECT_FLOAT_EQ(enter->keyframes.back().value, 1.0f);
+  EXPECT_FLOAT_EQ(std::get<float>(enter->evaluateAt(pagx::Frame{0})), 0.0f);
+  EXPECT_FLOAT_EQ(std::get<float>(enter->evaluateAt(pagx::Frame{30})), 0.5f);
+  EXPECT_FLOAT_EQ(std::get<float>(enter->evaluateAt(pagx::Frame{1000})), 1.0f);
+
+  auto* lateAnim = FindAnimationOwningTarget(doc.get(), "late");
+  ASSERT_NE(lateAnim, nullptr);
+  auto* late =
+      FindTypedChannelOnTarget<float>(lateAnim, "late", "alpha", pagx::ChannelValueType::Float);
+  ASSERT_NE(late, nullptr);
+  ASSERT_EQ(late->keyframes.size(), 2u);
+  EXPECT_EQ(late->keyframes.front().time, 60);
+  EXPECT_FLOAT_EQ(late->keyframes.front().value, 0.0f);
+  EXPECT_EQ(late->keyframes.back().time, 120);
+  EXPECT_FLOAT_EQ(late->keyframes.back().value, 1.0f);
+  EXPECT_FLOAT_EQ(std::get<float>(late->evaluateAt(pagx::Frame{30})), 0.0f);
+  EXPECT_FLOAT_EQ(std::get<float>(late->evaluateAt(pagx::Frame{90})), 0.5f);
+  EXPECT_FLOAT_EQ(std::get<float>(late->evaluateAt(pagx::Frame{1000})), 1.0f);
+}
+
+PAG_TEST(PAGXHTMLImporterTest, AnimationKeepsInteriorEqualKeyframes) {
+  pagx::HTMLImporter::Options opts;
+  opts.autoNormalize = false;
+  auto doc = pagx::HTMLImporter::ParseString(R"HTML(
+    <html><head><style>
+      @keyframes plateau {
+        0% { opacity: 0; }
+        25% { opacity: 0.5; }
+        50% { opacity: 0.5; }
+        75% { opacity: 1; }
+        100% { opacity: 1; }
+      }
+    </style></head>
+    <body style="width:100px;height:100px">
+      <div id="box" style="width:10px;height:10px;animation:plateau 26s linear infinite"></div>
+    </body></html>
+  )HTML",
+                                             opts);
+  ASSERT_NE(doc, nullptr);
+  auto* anim = FindAnimationOwningTarget(doc.get(), "box");
+  ASSERT_NE(anim, nullptr);
+  auto* alpha =
+      FindTypedChannelOnTarget<float>(anim, "box", "alpha", pagx::ChannelValueType::Float);
+  ASSERT_NE(alpha, nullptr);
+  ASSERT_EQ(alpha->keyframes.size(), 4u);
+  EXPECT_EQ(alpha->keyframes[0].time, 0);
+  EXPECT_EQ(alpha->keyframes[1].time, 390);
+  EXPECT_FLOAT_EQ(alpha->keyframes[1].value, 0.5f);
+  EXPECT_EQ(alpha->keyframes[2].time, 780);
+  EXPECT_FLOAT_EQ(alpha->keyframes[2].value, 0.5f);
+  EXPECT_EQ(alpha->keyframes[3].time, 1170);
+  EXPECT_FLOAT_EQ(alpha->keyframes[3].value, 1.0f);
+}
+
 // A discarded negative-delay animation must not move the playable sibling's origin. The
 // temporary pre-scan origin is corrected only after the builder has emitted playable objects.
 PAG_TEST(PAGXHTMLImporterTest, AnimationDiscardedNegativeDelayDoesNotShiftPlayableGroup) {
@@ -8339,8 +8460,9 @@ PAG_TEST(PAGXHTMLImporterTest, AnimationReverseDirectionFlipsStepsJump) {
   auto* ch = dynamic_cast<pagx::TypedChannel<float>*>(
       FindChannel(static_cast<pagx::Animation*>(doc->animations.front()), "alpha"));
   ASSERT_NE(ch, nullptr);
-  // 4 steps + the trailing endpoint = 5 hold keyframes.
-  ASSERT_EQ(ch->keyframes.size(), 5u);
+  // The trailing hold that repeats the last step's value is redundant once PAGX clamps the last
+  // key, so the four step holds are the kept keys.
+  ASSERT_EQ(ch->keyframes.size(), 4u);
   // Reversed keyframes go 1 -> 0; combined with jump-start (effective after reversal), the first
   // hold lands on 1 - 1/4 = 0.75, and the last hold reaches 0.0.
   EXPECT_EQ(ch->keyframes.front().interpolation, pagx::KeyframeInterpolationType::Hold);

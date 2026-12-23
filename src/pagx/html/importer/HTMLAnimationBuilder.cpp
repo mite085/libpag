@@ -23,6 +23,7 @@
 #include <cstdlib>
 #include <sstream>
 #include <vector>
+#include "base/utils/MathUtil.h"
 #include "pagx/PAGXDocument.h"
 #include "pagx/html/importer/HTMLCssCascade.h"
 #include "pagx/html/importer/HTMLDetail.h"
@@ -655,6 +656,66 @@ void ApplyFillMode(std::vector<Keyframe<T>>& keys, const std::string& fillMode, 
     baselineHold.interpolation = KeyframeInterpolationType::Hold;
     keys.push_back(baselineHold);
   }
+}
+
+bool SameKeyframeValue(float a, float b) {
+  return pag::FloatNearlyEqual(a, b);
+}
+
+bool SameKeyframeValue(const Color& a, const Color& b) {
+  return a.colorSpace == b.colorSpace && pag::FloatNearlyEqual(a.red, b.red) &&
+         pag::FloatNearlyEqual(a.green, b.green) && pag::FloatNearlyEqual(a.blue, b.blue) &&
+         pag::FloatNearlyEqual(a.alpha, b.alpha);
+}
+
+bool SameKeyframeValue(const Matrix& a, const Matrix& b) {
+  return pag::FloatNearlyEqual(a.a, b.a) && pag::FloatNearlyEqual(a.b, b.b) &&
+         pag::FloatNearlyEqual(a.c, b.c) && pag::FloatNearlyEqual(a.d, b.d) &&
+         pag::FloatNearlyEqual(a.tx, b.tx) && pag::FloatNearlyEqual(a.ty, b.ty);
+}
+
+bool SameKeyframeValue(const Matrix3D& a, const Matrix3D& b) {
+  for (int i = 0; i < 16; ++i) {
+    if (!pag::FloatNearlyEqual(a.values[i], b.values[i])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+template <typename T>
+bool SameKeyframeValue(const T& a, const T& b) {
+  return a == b;
+}
+
+// CSS needs explicit 0%/100% stops to hold a value against its underlying static style, while PAGX
+// clamps outside the key range to the first/last keyframe. Boundary keys that only repeat the
+// adjacent key value therefore carry no meaning in PAGX and are dropped here, so an exported CSS
+// timeline that was re-imported keeps the original PAGX keyframe shape. Interior equal keys stay:
+// they keep their own segment boundaries and easing.
+template <typename T>
+void TrimStaticBoundaryKeyframes(std::vector<Keyframe<T>>& keys) {
+  if (keys.size() < 2) return;
+  size_t first = 0;
+  while (first + 1 < keys.size() && SameKeyframeValue(keys[first].value, keys[first + 1].value)) {
+    ++first;
+  }
+  if (first == keys.size() - 1) {
+    return;
+  }
+  size_t last = keys.size() - 1;
+  while (last > first && SameKeyframeValue(keys[last].value, keys[last - 1].value)) {
+    --last;
+  }
+  if (first == 0 && last == keys.size() - 1) {
+    return;
+  }
+  std::vector<Keyframe<T>> trimmed;
+  trimmed.reserve(last - first + 1);
+  for (size_t i = first; i <= last; ++i) {
+    trimmed.push_back(keys[i]);
+  }
+  keys = std::move(trimmed);
 }
 
 // Returns the first SolidColor painted by a Fill in `layer`'s subtree, or nullptr. The element's
@@ -1634,6 +1695,13 @@ bool HTMLAnimationBuilder::buildForElement(
   if (!colorKeys.empty() && baselineSolid != nullptr) {
     ApplyFillMode(colorKeys, spec.fillMode, baselineColor, loopOnce, activeEnd);
   }
+  TrimStaticBoundaryKeyframes(alphaKeys);
+  TrimStaticBoundaryKeyframes(xKeys);
+  TrimStaticBoundaryKeyframes(yKeys);
+  TrimStaticBoundaryKeyframes(matrixKeys);
+  TrimStaticBoundaryKeyframes(matrix3DKeys);
+  TrimStaticBoundaryKeyframes(brightnessAlphaKeys);
+  TrimStaticBoundaryKeyframes(colorKeys);
 
   // Ensure the target layer has an id (mint one when the author supplied none).
   if (layer->id.empty()) {
@@ -1884,6 +1952,11 @@ bool HTMLAnimationBuilder::buildForElement(
         ApplyFillMode(dsBlurX, spec.fillMode, ds->blurX, loopOnce, activeEnd);
         ApplyFillMode(dsBlurY, spec.fillMode, ds->blurY, loopOnce, activeEnd);
         ApplyFillMode(dsColor, spec.fillMode, ds->color, loopOnce, activeEnd);
+        TrimStaticBoundaryKeyframes(dsOffsetX);
+        TrimStaticBoundaryKeyframes(dsOffsetY);
+        TrimStaticBoundaryKeyframes(dsBlurX);
+        TrimStaticBoundaryKeyframes(dsBlurY);
+        TrimStaticBoundaryKeyframes(dsColor);
 
         auto* object = _document->makeNode<AnimationObject>();
         object->target = ds->id;
@@ -1938,6 +2011,8 @@ bool HTMLAnimationBuilder::buildForElement(
       }
       ApplyFillMode(bfBlurX, spec.fillMode, bf->blurX, loopOnce, activeEnd);
       ApplyFillMode(bfBlurY, spec.fillMode, bf->blurY, loopOnce, activeEnd);
+      TrimStaticBoundaryKeyframes(bfBlurX);
+      TrimStaticBoundaryKeyframes(bfBlurY);
 
       auto* object = _document->makeNode<AnimationObject>();
       object->target = bf->id;
@@ -1994,6 +2069,8 @@ bool HTMLAnimationBuilder::buildForElement(
         }
         ApplyFillMode(xKeysPt, spec.fillMode, base.x, loopOnce, activeEnd);
         ApplyFillMode(yKeysPt, spec.fillMode, base.y, loopOnce, activeEnd);
+        TrimStaticBoundaryKeyframes(xKeysPt);
+        TrimStaticBoundaryKeyframes(yKeysPt);
         if (xVary) {
           auto* ch = _document->makeNode<TypedChannel<float>>();
           ch->name = "point" + std::to_string(i) + ".x";
@@ -2291,6 +2368,16 @@ bool HTMLAnimationBuilder::buildForInlineSvgShape(
     if (!matrixKeys.empty()) {
       ApplyFillMode(matrixKeys, spec.fillMode, baselineShapeMatrix, loopOnce, activeEnd);
     }
+    TrimStaticBoundaryKeyframes(fillColorKeys);
+    TrimStaticBoundaryKeyframes(fillAlphaKeys);
+    TrimStaticBoundaryKeyframes(strokeColorKeys);
+    TrimStaticBoundaryKeyframes(strokeAlphaKeys);
+    TrimStaticBoundaryKeyframes(dashKeys);
+    TrimStaticBoundaryKeyframes(alphaKeys);
+    TrimStaticBoundaryKeyframes(xKeys);
+    TrimStaticBoundaryKeyframes(yKeys);
+    TrimStaticBoundaryKeyframes(rotationKeys);
+    TrimStaticBoundaryKeyframes(matrixKeys);
 
     bool needsTrailingBaseline =
         loopOnce && (spec.fillMode == "none" || spec.fillMode == "backwards");
