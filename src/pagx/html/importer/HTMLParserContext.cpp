@@ -812,10 +812,88 @@ Layer* HTMLParserContext::wrapInCameraLayer(Layer* parent, Layer* child,
 // Body / element conversion
 //==================================================================================================
 
+namespace {
+
+// Reserved `name` markers written by HTMLExporter's document wrappers (html-snapshot forwards
+// author `name` attributes). They let the importer restore the document directly instead of
+// materialising the wrappers as helper Layers on every round-trip.
+constexpr const char* kPagxViewportMarker = "__pagx_viewport__";
+constexpr const char* kPagxRootMarker = "__pagx_root__";
+
+bool IsShellMetadataElement(const std::shared_ptr<DOMNode>& node) {
+  if (node->type != DOMNodeType::Element) {
+    return false;
+  }
+  if (node->name == "style" || node->name == "script" || node->name == "link" ||
+      node->name == "meta") {
+    return true;
+  }
+  if (node->name == "svg") {
+    const auto* width = node->findAttribute("width");
+    const auto* height = node->findAttribute("height");
+    if (width != nullptr && height != nullptr && *width == "0" && *height == "0") {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Returns the only non-metadata element child when it carries the expected reserved marker name,
+// otherwise nullptr. Non-empty stray text also disqualifies the fast path.
+std::shared_ptr<DOMNode> FindMarkedShellChild(const std::shared_ptr<DOMNode>& parent,
+                                              const char* markerName) {
+  std::shared_ptr<DOMNode> marked = nullptr;
+  auto child = parent->getFirstChild();
+  while (child) {
+    if (child->type == DOMNodeType::Element && !IsShellMetadataElement(child)) {
+      if (marked != nullptr) {
+        return nullptr;
+      }
+      const auto* name = child->findAttribute("name");
+      if (name == nullptr || *name != markerName) {
+        return nullptr;
+      }
+      marked = child;
+    } else if (child->type == DOMNodeType::Text && !Trim(child->name).empty()) {
+      return nullptr;
+    }
+    child = child->getNextSibling();
+  }
+  return marked;
+}
+
+}  // namespace
+
 Layer* HTMLParserContext::convertBody(const std::shared_ptr<DOMNode>& body, float canvasW,
                                       float canvasH) {
   HTMLInheritedStyle inherited = _styleCascade->resolveInheritedStyle(body, HTMLInheritedStyle{});
   HTMLBoxAttributes box = _styleCascade->computeBoxAttributes(body);
+
+  // HTMLExporter tags its viewport/root wrappers with reserved name markers. Unwrap them so an
+  // exported document round-trips back to its own layers instead of accumulating body/viewport/
+  // root helper Layers on every pass. Plain authored HTML never carries these markers and keeps
+  // the regular body-layer path below.
+  if (auto viewport = FindMarkedShellChild(body, kPagxViewportMarker); viewport != nullptr) {
+    auto shellRoot = FindMarkedShellChild(viewport, kPagxRootMarker);
+    if (shellRoot != nullptr && !HTMLLayerBuilder::hasBackgroundVisuals(box) &&
+        box.padding.isZero() && !box.displayFlex && !box.gapSet) {
+      HTMLInheritedStyle childInherited = inherited;
+      forwardParentCamera(box, childInherited);
+      if (!childInherited.parentCamera.Has()) {
+        auto child = shellRoot->getFirstChild();
+        while (child) {
+          if (child->type == DOMNodeType::Element && !IsShellMetadataElement(child)) {
+            if (auto* childLayer = convertElement(child, childInherited, 1);
+                childLayer != nullptr) {
+              _document->layers.push_back(childLayer);
+            }
+          }
+          child = child->getNextSibling();
+        }
+        return nullptr;
+      }
+    }
+  }
 
   auto layer = _document->makeNode<Layer>();
   layer->width = canvasW;

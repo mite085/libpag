@@ -505,6 +505,21 @@ CLI_TEST(PAGXHtmlTest, FullDocumentKeepsOriginalSizeAndAllowsScrolling) {
   EXPECT_EQ(html.find("new ResizeObserver(resize).observe(viewport)"), std::string::npos);
 }
 
+CLI_TEST(PAGXHtmlTest, FullDocumentMarksViewportAndRootShell) {
+  auto doc = pagx::PAGXImporter::FromXML(
+      "<pagx width=\"100\" height=\"80\">"
+      "<Layer width=\"40\" height=\"20\" left=\"10\" top=\"10\">"
+      "<Rectangle width=\"100%\" height=\"100%\"/><Fill color=\"#123456\"/></Layer></pagx>");
+  ASSERT_TRUE(doc != nullptr);
+  auto tmpAssets = ProjectPath::Absolute("test/out/PAGXHtmlTest/tmp-assets");
+  auto html = pagx::HTMLExporter::ToHTML(*doc, tmpAssets, pagx::HTMLOutputMode::FullDocument);
+  ASSERT_FALSE(html.empty());
+  // The importer unwraps these reserved name markers so an exported document does not turn its
+  // viewport/root wrappers into extra Layers on the next round-trip.
+  EXPECT_NE(html.find("data-pagx-viewport name=\"__pagx_viewport__\""), std::string::npos);
+  EXPECT_NE(html.find("data-pagx-version=\"1.0\" name=\"__pagx_root__\""), std::string::npos);
+}
+
 // =============================================================================
 // Layer attributes
 // =============================================================================

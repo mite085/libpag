@@ -13764,6 +13764,47 @@ PAG_TEST(PAGXHTMLImporterTest, BodyZeroPaddingBackgroundAvoidsInnerHost) {
   EXPECT_TRUE(ColorNear(SolidFillColorOf(child), HexColor(0x000000)));
 }
 
+PAG_TEST(PAGXHTMLImporterTest, ExportedDocumentShellUnwrapsWithoutHelperLayers) {
+  // HTMLExporter tags the viewport/root wrappers with reserved name markers. The importer drops
+  // those wrappers (and the implicit body Layer) so repeated round-trips do not accumulate shell
+  // Layers; the business layer becomes a top-level document layer directly.
+  auto doc = ParseFromString(R"HTML(
+    <html><body style="width:100px;height:80px">
+      <div name="__pagx_viewport__"
+           style="position:relative;width:100px;height:80px;overflow:visible">
+        <div name="__pagx_root__"
+             style="position:relative;width:100px;height:80px;overflow:hidden">
+          <div style="position:absolute;left:10px;top:10px;width:40px;height:20px;
+                      background-color:#123456"></div>
+        </div>
+      </div>
+    </body></html>
+  )HTML");
+  ASSERT_NE(doc, nullptr);
+  ASSERT_EQ(doc->layers.size(), 1U);
+  EXPECT_TRUE(ColorNear(SolidFillColorOf(doc->layers.front()), HexColor(0x123456)));
+}
+
+PAG_TEST(PAGXHTMLImporterTest, ExportedDocumentShellWithBodyVisualsKeepsBodyLayer) {
+  // The shell fast path must not discard a body that paints its own background.
+  auto doc = ParseFromString(R"HTML(
+    <html><body style="width:100px;height:80px;background-color:#F59E0B">
+      <div name="__pagx_viewport__"
+           style="position:relative;width:100px;height:80px;overflow:visible">
+        <div name="__pagx_root__"
+             style="position:relative;width:100px;height:80px;overflow:hidden">
+          <div style="position:absolute;left:10px;top:10px;width:40px;height:20px;
+                      background-color:#123456"></div>
+        </div>
+      </div>
+    </body></html>
+  )HTML");
+  ASSERT_NE(doc, nullptr);
+  ASSERT_EQ(doc->layers.size(), 1U);
+  auto* body = doc->layers.front();
+  EXPECT_TRUE(ColorNear(SolidFillColorOf(body), HexColor(0xF59E0B)));
+}
+
 PAG_TEST(PAGXHTMLImporterTest, ZeroPaddingBackgroundFlexAvoidsInnerHost) {
   // Flex and gap affect child arrangement, not Layer contents. With no effective content inset,
   // the background geometry and flex children can safely share one host.
