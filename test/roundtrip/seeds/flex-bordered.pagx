@@ -1,19 +1,19 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Layout family: horizontal flex host with bordered/margined flex items (only the items, no text). -->
 <pagx width="240" height="60">
-  <Layer left="0" right="0" top="0" bottom="0">
+  <Layer name="舞台背景" left="0" right="0" top="0" bottom="0">
     <Rectangle left="0" right="0" top="0" bottom="0"/>
     <Fill color="#FFFFFF"/>
   </Layer>
-  <Layer width="220" height="44" left="10" top="8" layout="horizontal" gap="12" padding="8" alignment="center">
+  <Layer name="标签容器" width="220" height="44" left="10" top="8" layout="horizontal" gap="12" padding="8" alignment="center">
     <Rectangle left="0" right="0" top="0" bottom="0" roundness="8"/>
     <Fill color="#F1F5F9"/>
-    <Layer id="itemA" flex="1" height="28">
+    <Layer id="itemA" name="左侧标签" flex="1" height="28">
       <Rectangle left="0" right="0" top="0" bottom="0" roundness="4"/>
       <Fill color="#DBEAFE"/>
       <Stroke color="#3B82F6" width="2" align="inside"/>
     </Layer>
-    <Layer id="itemB" flex="1" height="28">
+    <Layer id="itemB" name="右侧标签" flex="1" height="28">
       <Rectangle left="0" right="0" top="0" bottom="0" roundness="4"/>
       <Fill color="#DCFCE7"/>
       <Stroke color="#16A34A" width="2" align="inside"/>

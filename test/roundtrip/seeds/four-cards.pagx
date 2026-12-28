@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <pagx width="480" height="180">
-  <Layer width="480" height="180">
+  <Layer name="舞台背景" width="480" height="180">
     <Rectangle width="100%" height="100%"/>
     <Fill color="#FFFFFF"/>
-    <Layer name="Panel" width="480" height="180" includeInLayout="false" left="0" top="0">
-      <Layer name="Card A" width="95" height="88" includeInLayout="false" left="12" top="24">
+    <Layer name="卡片面板" width="480" height="180" includeInLayout="false" left="0" top="0">
+      <Layer name="卡片一" width="95" height="88" includeInLayout="false" left="12" top="24">
         <Rectangle roundness="8" width="100%" height="100%"/>
         <Fill color="#E6F5FC"/>
         <Stroke color="#18466A" align="inside"/>
@@ -14,12 +14,12 @@
             <Fill color="#142C45"/>
           </Layer>
         </Layer>
-        <Layer id="anim0" name="Icon 1" width="24" height="16" includeInLayout="false" left="13" top="45">
+        <Layer id="anim0" name="图标一" width="24" height="16" includeInLayout="false" left="13" top="45">
           <Rectangle width="100%" height="100%"/>
           <Fill color="#17705B"/>
         </Layer>
       </Layer>
-      <Layer name="Card B" width="95" height="88" includeInLayout="false" left="126" top="24">
+      <Layer name="卡片二" width="95" height="88" includeInLayout="false" left="126" top="24">
         <Rectangle roundness="8" width="100%" height="100%"/>
         <Fill color="#E6F5FC"/>
         <Stroke color="#18466A" align="inside"/>
@@ -29,12 +29,12 @@
             <Fill color="#142C45"/>
           </Layer>
         </Layer>
-        <Layer id="anim1" name="Icon 2" width="24" height="16" includeInLayout="false" left="13" top="45">
+        <Layer id="anim1" name="图标二" width="24" height="16" includeInLayout="false" left="13" top="45">
           <Rectangle width="100%" height="100%"/>
           <Fill color="#17705B"/>
         </Layer>
       </Layer>
-      <Layer name="Card C" width="95" height="88" includeInLayout="false" left="240" top="24">
+      <Layer name="卡片三" width="95" height="88" includeInLayout="false" left="240" top="24">
         <Rectangle roundness="8" width="100%" height="100%"/>
         <Fill color="#E6F5FC"/>
         <Stroke color="#18466A" align="inside"/>
@@ -44,12 +44,12 @@
             <Fill color="#142C45"/>
           </Layer>
         </Layer>
-        <Layer id="anim2" name="Icon 3" width="24" height="16" includeInLayout="false" left="13" top="45">
+        <Layer id="anim2" name="图标三" width="24" height="16" includeInLayout="false" left="13" top="45">
           <Rectangle width="100%" height="100%"/>
           <Fill color="#17705B"/>
         </Layer>
       </Layer>
-      <Layer name="Card D" width="95" height="88" includeInLayout="false" left="354" top="24">
+      <Layer name="卡片四" width="95" height="88" includeInLayout="false" left="354" top="24">
         <Rectangle roundness="8" width="100%" height="100%"/>
         <Fill color="#E6F5FC"/>
         <Stroke color="#18466A" align="inside"/>
@@ -59,12 +59,12 @@
             <Fill color="#142C45"/>
           </Layer>
         </Layer>
-        <Layer id="anim3" name="Icon 4" width="24" height="16" includeInLayout="false" left="13" top="45">
+        <Layer id="anim3" name="图标四" width="24" height="16" includeInLayout="false" left="13" top="45">
           <Rectangle width="100%" height="100%"/>
           <Fill color="#17705B"/>
         </Layer>
       </Layer>
-      <Layer name="Reference" width="400" height="10" includeInLayout="false" left="12" top="134">
+      <Layer name="参照条" width="400" height="10" includeInLayout="false" left="12" top="134">
         <Rectangle width="100%" height="100%"/>
         <Fill color="#D59A36"/>
       </Layer>

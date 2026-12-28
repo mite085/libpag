@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Group family: one transformed Group (rotation/scale/alpha) inside a plain host, no text, no animation. -->
 <pagx width="200" height="140">
-  <Layer left="0" right="0" top="0" bottom="0">
+  <Layer name="舞台背景" left="0" right="0" top="0" bottom="0">
     <Rectangle left="0" right="0" top="0" bottom="0"/>
     <Fill color="#FFFFFF"/>
   </Layer>
-  <Layer width="140" height="100" left="30" top="20">
+  <Layer name="旋转方块容器" width="140" height="100" left="30" top="20">
     <Group anchor="50,50" position="70,50" rotation="30" scale="0.8,0.8" alpha="0.7">
       <Rectangle position="60,60" size="80,80" roundness="8"/>
       <Fill color="#3B82F6"/>

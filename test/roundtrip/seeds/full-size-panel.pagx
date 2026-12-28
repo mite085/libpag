@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Step 1 guard: a real business layer that fills the canvas must not be stripped as a document shell. -->
 <pagx width="200" height="120">
-  <Layer name="Panel" width="200" height="120" left="0" top="0">
+  <Layer name="舞台面板" width="200" height="120" left="0" top="0">
     <Rectangle width="100%" height="100%" roundness="12"/>
     <Fill color="#E0F2FE"/>
-    <Layer name="Badge" width="40" height="40" left="80" top="40">
+    <Layer name="圆形徽章" width="40" height="40" left="80" top="40">
       <Ellipse position="20,20" size="40,40"/>
       <Fill color="#F59E0B"/>
     </Layer>

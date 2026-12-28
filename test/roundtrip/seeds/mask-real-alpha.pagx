@@ -1,16 +1,16 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Single mechanism: rounded layer + alpha mask layer referenced by @id in the same layer. -->
 <pagx width="160" height="160">
-  <Layer left="0" right="0" top="0" bottom="0">
+  <Layer name="舞台背景" left="0" right="0" top="0" bottom="0">
     <Rectangle left="0" right="0" top="0" bottom="0"/>
     <Fill color="#FFFFFF"/>
   </Layer>
-  <Layer width="100" height="100" left="30" top="30">
+  <Layer name="圆形遮罩容器" width="100" height="100" left="30" top="30">
     <Layer id="alphaMask" visible="false">
       <Ellipse position="50,50" size="100,100"/>
       <Fill color="#FFFFFF"/>
     </Layer>
-    <Layer mask="@alphaMask" maskType="alpha">
+    <Layer name="绿色遮罩图形" mask="@alphaMask" maskType="alpha">
       <Rectangle position="50,50" size="100,100"/>
       <Fill color="#10B981"/>
     </Layer>

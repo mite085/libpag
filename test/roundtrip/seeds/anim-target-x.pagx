@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Animation target family: layer translation animation (x channel) on one rect, 2D only, no text. -->
 <pagx width="240" height="100">
-  <Layer left="0" right="0" top="0" bottom="0">
+  <Layer name="舞台背景" left="0" right="0" top="0" bottom="0">
     <Rectangle left="0" right="0" top="0" bottom="0"/>
     <Fill color="#FFFFFF"/>
   </Layer>
-  <Layer id="mover" x="20" y="30" width="60" height="40">
+  <Layer id="mover" name="移动方块" x="20" y="30" width="60" height="40">
     <Rectangle left="0" right="0" top="0" bottom="0" roundness="6"/>
     <Fill color="#EF4444"/>
   </Layer>

@@ -12,9 +12,9 @@
       "expect": {
         "layers": [
           2,
-          5,
-          10,
-          17
+          2,
+          2,
+          2
         ]
       },
       "family": "shell-background",
@@ -32,16 +32,16 @@
       "expect": {
         "layers": [
           19,
-          55,
-          88,
-          131
+          47,
+          67,
+          87
         ],
         "anchors": {
           "alpha_title": [
             5,
-            10,
-            17,
-            26
+            7,
+            9,
+            11
           ]
         }
       },
