@@ -3252,7 +3252,7 @@ void HTMLWriter::writeLayer(HTMLBuilder& out, const Layer* layer, float parentAl
     }
   }
   if (!layer->name.empty()) {
-    out.addAttr("data-name", layer->name);
+    out.addAttr("name", layer->name);
   }
   for (auto& [key, value] : layer->customData) {
     // IsValidCustomDataKey() is enforced at import time, but programmatic PAGXDocument

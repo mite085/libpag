@@ -4500,6 +4500,29 @@ pagx::Layer* FindTextHostLayer(const std::shared_ptr<pagx::PAGXDocument>& doc, p
   return nullptr;
 }
 
+void CollectLayerNamesFromLayer(pagx::Layer* layer, std::vector<std::string>* out) {
+  if (layer == nullptr) {
+    return;
+  }
+  if (!layer->name.empty()) {
+    out->push_back(layer->name);
+  }
+  for (auto* child : layer->children) {
+    CollectLayerNamesFromLayer(child, out);
+  }
+}
+
+std::vector<std::string> CollectAllLayerNames(const std::shared_ptr<pagx::PAGXDocument>& doc) {
+  std::vector<std::string> names;
+  if (doc == nullptr) {
+    return names;
+  }
+  for (auto* layer : doc->layers) {
+    CollectLayerNamesFromLayer(layer, &names);
+  }
+  return names;
+}
+
 // Exports the XML fixture to an HTML fragment and re-imports it as a full document.
 // htmlOut (optional) receives the exported fragment for further manipulation.
 std::shared_ptr<pagx::PAGXDocument> RoundTripXmlToPAGX(
@@ -12065,6 +12088,28 @@ CLI_TEST(PAGXHtmlTest, MergedTextLayoutFailureKeepsTheOtherAnimationsSelector) {
   EXPECT_NE(warning.find("animation 'badLayout'"), std::string::npos) << warning;
   EXPECT_EQ(warning.find("goodAnim"), std::string::npos) << warning;
   EXPECT_EQ(warning.find("sharing this mount"), std::string::npos) << warning;
+}
+
+CLI_TEST(PAGXHtmlTest, LayerNameRoundTripsThroughHTML) {
+  std::string xml =
+      "<pagx width=\"200\" height=\"120\">"
+      "<Layer name=\"舞台背景\" width=\"200\" height=\"120\">"
+      "<Rectangle width=\"100%\" height=\"100%\"/><Fill color=\"#111827\"/>"
+      "<Layer name=\"卡片 &amp; 图标\" left=\"20\" top=\"20\" width=\"80\" height=\"60\">"
+      "<Rectangle width=\"100%\" height=\"100%\"/><Fill color=\"#6366F1\"/>"
+      "</Layer></Layer></pagx>";
+  std::string html;
+  auto doc = RoundTripXmlToPAGX(xml, &html);
+  ASSERT_FALSE(html.empty());
+  ASSERT_NE(doc, nullptr);
+  // The exported HTML must use the author `name` attribute (not data-name), which is what
+  // html-snapshot forwards and the HTML importer reads back as Layer.name.
+  EXPECT_NE(html.find("name=\"舞台背景\""), std::string::npos) << html;
+  EXPECT_NE(html.find("name=\"卡片 &amp; 图标\""), std::string::npos) << html;
+  EXPECT_EQ(html.find("data-name="), std::string::npos) << html;
+  auto names = CollectAllLayerNames(doc);
+  EXPECT_NE(std::find(names.begin(), names.end(), "舞台背景"), names.end());
+  EXPECT_NE(std::find(names.begin(), names.end(), "卡片 & 图标"), names.end());
 }
 
 }  // namespace pag

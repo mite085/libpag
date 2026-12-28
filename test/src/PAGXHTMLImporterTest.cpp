@@ -4880,6 +4880,36 @@ PAG_TEST(PAGXHTMLImporterTest, NameAttributePropagatesToLayer) {
   EXPECT_EQ(div->id, "hero");
 }
 
+PAG_TEST(PAGXHTMLImporterTest, NameAttributeOnSvgAndImagePropagatesToLayer) {
+  auto doc = ParseFromString(R"HTML(
+    <html><body style="width:120px;height:80px">
+      <svg name="旋转圆弧" width="48" height="48" viewBox="0 0 24 24">
+        <path fill="#FBBF24" d="M12 4V2A10 10 0 0 0 2 12h2a8 8 0 0 1 8-8"/>
+      </svg>
+      <img name="徽章图片" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAFElEQVR4nGP8z4AARqJUMRKpkoGaAADNBAkHAAAAAElFTkSuQmCC"
+           style="width:24px;height:24px"/>
+    </body></html>
+  )HTML");
+  ASSERT_NE(doc, nullptr);
+  std::vector<std::string> names;
+  std::vector<const pagx::Layer*> stack;
+  for (auto* layer : doc->layers) {
+    stack.push_back(layer);
+  }
+  while (!stack.empty()) {
+    auto* layer = stack.back();
+    stack.pop_back();
+    if (!layer->name.empty()) {
+      names.push_back(layer->name);
+    }
+    for (auto* child : layer->children) {
+      stack.push_back(child);
+    }
+  }
+  EXPECT_NE(std::find(names.begin(), names.end(), "旋转圆弧"), names.end());
+  EXPECT_NE(std::find(names.begin(), names.end(), "徽章图片"), names.end());
+}
+
 //==================================================================================================
 // Image / SVG / Options tests
 //==================================================================================================
