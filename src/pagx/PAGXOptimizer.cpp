@@ -1491,11 +1491,16 @@ void AbsorbFillingChild(Layer* parent, Layer* child) {
   if (LayerHasUnresolvedImport(child)) {
     parent->importDirective = child->importDirective;
   }
-  parent->children.clear();
-  parent->layout = LayoutMode::None;
-  parent->gap = 0.0f;
-  parent->alignment = Alignment::Stretch;
-  parent->arrangement = Arrangement::Start;
+  auto it = std::find(parent->children.begin(), parent->children.end(), child);
+  if (it != parent->children.end()) {
+    parent->children.erase(it);
+  }
+  if (parent->children.empty()) {
+    parent->layout = LayoutMode::None;
+    parent->gap = 0.0f;
+    parent->alignment = Alignment::Stretch;
+    parent->arrangement = Arrangement::Start;
+  }
 }
 
 // The parent is a pure shell (all attributes default, no contents), so it contributes nothing and
@@ -1536,6 +1541,16 @@ bool CollapseSingleChildLayersInList(std::vector<Layer*>& layers,
   for (size_t i = 0; i < layers.size(); i++) {
     Layer* layer = layers[i];
     changed |= CollapseSingleChildLayersInList(layer->children, maskRefs);
+    // A leading anonymous fill child paints the parent's background even when sibling layers
+    // follow it (the HTML importer emits a layer's solid background as such a child). Absorb it
+    // into the parent's own contents so repeated round-trips do not keep a permanent helper Layer.
+    if (!layer->children.empty() && layer->layout == LayoutMode::None) {
+      Layer* background = layer->children.front();
+      if (!background->includeInLayout && CanAbsorbFillingChild(layer, background, maskRefs)) {
+        AbsorbFillingChild(layer, background);
+        changed = true;
+      }
+    }
     while (layer->children.size() == 1) {
       Layer* child = layer->children[0];
       if (CanDropShellParent(layer, child, maskRefs)) {
