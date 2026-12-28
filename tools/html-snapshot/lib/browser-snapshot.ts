@@ -1616,6 +1616,7 @@ function buildStyle(left, top, width, height, computed, opts) {
       boxHeight: pinnedAxisSize(parts, 'height'),
     };
     for (const entry of STYLE_SCHEMA_BOX) {
+      if (opts.omitOverflow && entry.prop === 'overflow') continue;
       appendStyleProp(parts, computed, entry, boxCtx);
     }
     // Geometric clip-path (inset/circle/ellipse/polygon/path) is not a plain
@@ -2489,6 +2490,7 @@ function freezeSvg(svgEl, rect) {
   // at roughly double its intended position. Stripping these here mirrors how the
   // inner `<img>` anchors to its wrapper's origin (see `imageInnerStyle`).
   if (clone.nodeType === 1 && clone.style) {
+    clone.style.setProperty('display', 'block');
     clone.style.removeProperty('position');
     clone.style.removeProperty('top');
     clone.style.removeProperty('left');
@@ -3421,13 +3423,29 @@ function classifyFlexContainer(el, computed) {
 // when the SVG is letterboxed inside its wrapper (e.g. an icon shrunk by a
 // `max-w-*` ancestor) the centring matches the original layout better than
 // the default top-left baseline placement.
+function svgWrapperNeedsLegacyLayout(computed) {
+  if (hasBoxVisualsForInline(computed)) return true;
+  const radii = readCornerRadii(computed);
+  return radii.tl > 0 || radii.tr > 0 || radii.br > 0 || radii.bl > 0;
+}
+
 function renderSvg(el, parentRect, rect, left, top, computed, opts) {
+  const legacyLayout = svgWrapperNeedsLegacyLayout(computed);
   const wrapper = buildStyle(left, top, rect.width, rect.height, computed, {
-    box: true, colorOnly: true, ...opts,
+    box: true, colorOnly: true, ...opts, omitOverflow: !legacyLayout,
   });
-  const innerLayout = 'display: flex; align-items: center; justify-content: center';
-  const composed = joinStyles(wrapper, innerLayout);
-  return `<div style="${composed}">${freezeSvg(el, rect)}</div>`;
+  if (legacyLayout) {
+    const innerLayout = 'display: flex; align-items: center; justify-content: center';
+    const composed = joinStyles(wrapper, innerLayout);
+    return `<div style="${composed}">${freezeSvg(el, rect)}</div>`;
+  }
+  // The wrapper and the frozen SVG share the same pinned width/height.
+  // A block-level inner SVG already sits at the wrapper origin without the
+  // inline line-box baseline offset, so the synthetic flex-centring and
+  // overflow:hidden wrapper properties are unnecessary. Leaving them out
+  // also keeps the HTML importer from materialising a clipping/layout Layer
+  // around the SVG on every export/import round-trip.
+  return `<div style="${wrapper}">${freezeSvg(el, rect)}</div>`;
 }
 
 // Element tagged by the `inline-icon-fonts` pre-pass (lib/icon-font.js):
@@ -5824,6 +5842,7 @@ const HELPER_FNS = [
   flexItemCrossMargins,
   isFlexCrossAxisFaithful,
   classifyFlexContainer,
+  svgWrapperNeedsLegacyLayout,
   renderSvg,
   renderInlineIconSvg,
   renderBoxedReplaced,
