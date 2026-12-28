@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Single mechanism: two fills share one LinearGradient resource referenced by @id. -->
+<pagx width="240" height="100">
+  <Resources>
+    <LinearGradient id="sharedGrad" startPoint="0,0" endPoint="1,1">
+      <ColorStop offset="0" color="#3B82F6"/>
+      <ColorStop offset="1" color="#EC4899"/>
+    </LinearGradient>
+  </Resources>
+  <Layer left="0" right="0" top="0" bottom="0">
+    <Rectangle left="0" right="0" top="0" bottom="0"/>
+    <Fill color="#FFFFFF"/>
+  </Layer>
+  <Layer width="80" height="80" left="30" top="10">
+    <Rectangle left="0" right="0" top="0" bottom="0" roundness="8"/>
+    <Fill color="@sharedGrad"/>
+  </Layer>
+  <Layer width="80" height="80" left="130" top="10">
+    <Ellipse position="40,40" size="80,80"/>
+    <Fill color="@sharedGrad"/>
+  </Layer>
+</pagx>

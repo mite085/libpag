@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Step 1 guard: one layer with two independent paint shapes; must not collapse the paints into one host background. -->
+<pagx width="200" height="120">
+  <Layer left="0" right="0" top="0" bottom="0">
+    <Rectangle left="0" right="0" top="0" bottom="0"/>
+    <Fill color="#FFFFFF"/>
+  </Layer>
+  <Layer width="120" height="60" left="40" top="30">
+    <Rectangle position="60,30" size="120,60" roundness="10"/>
+    <Fill color="#123456"/>
+    <Ellipse position="92,30" size="36,36"/>
+    <Fill color="#F59E0B"/>
+  </Layer>
+</pagx>

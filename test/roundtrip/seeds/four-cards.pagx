@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<pagx width="480" height="180">
+  <Layer width="480" height="180">
+    <Rectangle width="100%" height="100%"/>
+    <Fill color="#FFFFFF"/>
+    <Layer name="Panel" width="480" height="180" includeInLayout="false" left="0" top="0">
+      <Layer name="Card A" width="95" height="88" includeInLayout="false" left="12" top="24">
+        <Rectangle roundness="8" width="100%" height="100%"/>
+        <Fill color="#E6F5FC"/>
+        <Stroke color="#18466A" align="inside"/>
+        <Layer width="40.9000015" height="18" includeInLayout="false" left="13" top="10">
+          <Layer height="17" includeInLayout="false" left="0" top="0">
+            <Text text="Alpha" fontFamily="Arial" fontStyle="Regular" fontSize="16"/>
+            <Fill color="#142C45"/>
+          </Layer>
+        </Layer>
+        <Layer id="anim0" name="Icon 1" width="24" height="16" includeInLayout="false" left="13" top="45">
+          <Rectangle width="100%" height="100%"/>
+          <Fill color="#17705B"/>
+        </Layer>
+      </Layer>
+      <Layer name="Card B" width="95" height="88" includeInLayout="false" left="126" top="24">
+        <Rectangle roundness="8" width="100%" height="100%"/>
+        <Fill color="#E6F5FC"/>
+        <Stroke color="#18466A" align="inside"/>
+        <Layer width="32.9000015" height="18" includeInLayout="false" left="13" top="10">
+          <Layer height="17" includeInLayout="false" left="0" top="0">
+            <Text text="Beta" fontFamily="Arial" fontStyle="Regular" fontSize="16"/>
+            <Fill color="#142C45"/>
+          </Layer>
+        </Layer>
+        <Layer id="anim1" name="Icon 2" width="24" height="16" includeInLayout="false" left="13" top="45">
+          <Rectangle width="100%" height="100%"/>
+          <Fill color="#17705B"/>
+        </Layer>
+      </Layer>
+      <Layer name="Card C" width="95" height="88" includeInLayout="false" left="240" top="24">
+        <Rectangle roundness="8" width="100%" height="100%"/>
+        <Fill color="#E6F5FC"/>
+        <Stroke color="#18466A" align="inside"/>
+        <Layer width="56.9000015" height="18" includeInLayout="false" left="13" top="10">
+          <Layer height="17" includeInLayout="false" left="0" top="0">
+            <Text text="Gamma" fontFamily="Arial" fontStyle="Regular" fontSize="16"/>
+            <Fill color="#142C45"/>
+          </Layer>
+        </Layer>
+        <Layer id="anim2" name="Icon 3" width="24" height="16" includeInLayout="false" left="13" top="45">
+          <Rectangle width="100%" height="100%"/>
+          <Fill color="#17705B"/>
+        </Layer>
+      </Layer>
+      <Layer name="Card D" width="95" height="88" includeInLayout="false" left="354" top="24">
+        <Rectangle roundness="8" width="100%" height="100%"/>
+        <Fill color="#E6F5FC"/>
+        <Stroke color="#18466A" align="inside"/>
+        <Layer width="37.4000015" height="18" includeInLayout="false" left="13" top="10">
+          <Layer height="17" includeInLayout="false" left="0" top="0">
+            <Text text="Delta" fontFamily="Arial" fontStyle="Regular" fontSize="16"/>
+            <Fill color="#142C45"/>
+          </Layer>
+        </Layer>
+        <Layer id="anim3" name="Icon 4" width="24" height="16" includeInLayout="false" left="13" top="45">
+          <Rectangle width="100%" height="100%"/>
+          <Fill color="#17705B"/>
+        </Layer>
+      </Layer>
+      <Layer name="Reference" width="400" height="10" includeInLayout="false" left="12" top="134">
+        <Rectangle width="100%" height="100%"/>
+        <Fill color="#D59A36"/>
+      </Layer>
+    </Layer>
+  </Layer>
+  <Animations>
+    <Animation id="anim0_anim" duration="120" loop="loop">
+      <Object target="anim0">
+        <Channel name="alpha" type="float">
+          <Key time="0" value="0.25"/>
+          <Key time="24" value="1"/>
+        </Channel>
+      </Object>
+      <Object target="anim1">
+        <Channel name="alpha" type="float">
+          <Key time="0" value="0.25"/>
+          <Key time="24" value="1"/>
+        </Channel>
+      </Object>
+      <Object target="anim2">
+        <Channel name="alpha" type="float">
+          <Key time="0" value="0.25"/>
+          <Key time="24" value="1"/>
+        </Channel>
+      </Object>
+      <Object target="anim3">
+        <Channel name="alpha" type="float">
+          <Key time="0" value="0.25"/>
+          <Key time="24" value="1"/>
+        </Channel>
+      </Object>
+    </Animation>
+  </Animations>
+</pagx>

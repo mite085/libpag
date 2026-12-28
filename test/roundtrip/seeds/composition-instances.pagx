@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Composition family: one Composition resource mounted by two Layers with different transforms. -->
+<pagx width="200" height="120">
+  <Resources>
+    <Composition id="badge" width="60" height="60">
+      <Layer>
+        <Ellipse position="30,30" size="56,56"/>
+        <Fill color="#3B82F6"/>
+      </Layer>
+      <Layer>
+        <Rectangle position="30,30" size="20,20" roundness="4"/>
+        <Fill color="#FFFFFF"/>
+      </Layer>
+    </Composition>
+  </Resources>
+  <Layer left="0" right="0" top="0" bottom="0">
+    <Rectangle left="0" right="0" top="0" bottom="0"/>
+    <Fill color="#FFFFFF"/>
+  </Layer>
+  <Layer left="0" right="0" top="0" bottom="0">
+    <Layer x="30" y="30" composition="@badge"/>
+    <Layer x="110" y="30" composition="@badge" matrix="1.5,0,0,1.5,0,0"/>
+  </Layer>
+</pagx>

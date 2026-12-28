@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Single mechanism: vector Path rendered as inline SVG (no text, no image, no gradient). -->
+<pagx width="160" height="160">
+  <Layer left="0" right="0" top="0" bottom="0">
+    <Rectangle left="0" right="0" top="0" bottom="0"/>
+    <Fill color="#FFFFFF"/>
+  </Layer>
+  <Layer width="80" height="80" left="40" top="40">
+    <Path data="M 40,0 L 80,40 L 40,80 L 0,40 Z"/>
+    <Fill color="#2563EB"/>
+  </Layer>
+</pagx>

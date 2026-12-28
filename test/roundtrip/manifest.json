@@ -1,0 +1,429 @@
+{
+  "schema": "roundtrip-eval-manifest-v1",
+  "description": "Seeds for evaluating repeated PAGX -> HTML -> snapshot -> PAGX -> HTML round-trips. Metrics: effect consistency and HTML structure tier (depth / content / identity).",
+  "seeds": [
+    {
+      "id": "solid-card",
+      "file": "seeds/solid-card.pagx",
+      "description": "Two plain Layers with one solid fill; no text, SVG, or animation.",
+      "anchors": {
+        "card_fill": "//Fill[@color='#123456']"
+      },
+      "expect": {
+        "layers": [
+          2,
+          5,
+          10,
+          17
+        ]
+      },
+      "family": "shell-background",
+      "source": "seed",
+      "category": "overall"
+    },
+    {
+      "id": "four-cards",
+      "file": "seeds/four-cards.pagx",
+      "description": "Four cards with text, rounded fills, inside strokes and icon fade-in loops.",
+      "anchors": {
+        "alpha_title": "//Text[@text='Alpha']",
+        "icon_fills": "//Fill[@color='#17705B']"
+      },
+      "expect": {
+        "layers": [
+          19,
+          55,
+          88,
+          131
+        ],
+        "anchors": {
+          "alpha_title": [
+            5,
+            10,
+            17,
+            26
+          ]
+        }
+      },
+      "family": "text-card-composite",
+      "source": "seed",
+      "category": "text"
+    },
+    {
+      "id": "text-richtext",
+      "file": "seeds/text-richtext.pagx",
+      "description": "Family 1: rich text, one TextBox with inline + Group colored spans and explicit lineHeight; no animation.",
+      "anchors": {
+        "hello_text": "//Text[@text='Hello ']",
+        "world_text": "//Text[@text='World']"
+      },
+      "family": "text",
+      "source": "seed",
+      "category": "text"
+    },
+    {
+      "id": "text-vertical",
+      "file": "seeds/text-vertical.pagx",
+      "description": "Family 1: vertical writingMode TextBox with lineHeight=30; no animation.",
+      "anchors": {
+        "vertical_text": "//Text[@text='竖排文字测试']"
+      },
+      "family": "text",
+      "source": "seed",
+      "category": "text"
+    },
+    {
+      "id": "alt-image",
+      "file": "seeds/alt-image.pagx",
+      "description": "Family 2: raster image via ImagePattern (letterBox) in a rounded box; no text, no animation.",
+      "anchors": {
+        "photo_pattern": "//ImagePattern[@image='@photo']"
+      },
+      "family": "image-svg",
+      "source": "seed",
+      "category": "image-svg"
+    },
+    {
+      "id": "alt-svg",
+      "file": "seeds/alt-svg.pagx",
+      "description": "Family 2: vector Path rendered as inline SVG; no text, no image, no animation.",
+      "anchors": {
+        "svg_path": "//Path"
+      },
+      "family": "image-svg",
+      "source": "seed",
+      "category": "image-svg"
+    },
+    {
+      "id": "mask-real-alpha",
+      "file": "seeds/mask-real-alpha.pagx",
+      "description": "Family 3: alpha mask layer referenced via mask=@alphaMask; no text, no animation.",
+      "anchors": {
+        "masked_rect": "//Layer[@mask='@alphaMask']"
+      },
+      "family": "mask-stroke-clip",
+      "source": "seed",
+      "category": "stroke-mask-clip"
+    },
+    {
+      "id": "stroke-inside",
+      "file": "seeds/stroke-inside.pagx",
+      "description": "Family 3: single rounded rect with align=inside stroke width 8; no text, no animation.",
+      "anchors": {
+        "inside_stroke": "//Stroke[@align='inside']"
+      },
+      "family": "mask-stroke-clip",
+      "source": "seed",
+      "category": "stroke-mask-clip"
+    },
+    {
+      "id": "clip-rounded-overflow",
+      "file": "seeds/clip-rounded-overflow.pagx",
+      "description": "Family 3: rounded host with clipToBounds=true clipping an oversized child; no text, no animation.",
+      "anchors": {
+        "clipped_child": "//Layer[@clipToBounds='true']"
+      },
+      "family": "mask-stroke-clip",
+      "source": "seed",
+      "category": "stroke-mask-clip"
+    },
+    {
+      "id": "shared-defs-gradient",
+      "file": "seeds/shared-defs-gradient.pagx",
+      "description": "Family 3: two fills sharing one LinearGradient resource via @sharedGrad; no text, no animation.",
+      "anchors": {
+        "grad_fills": "//Fill[@color='@sharedGrad']"
+      },
+      "family": "mask-stroke-clip",
+      "source": "seed",
+      "category": "stroke-mask-clip"
+    },
+    {
+      "id": "group-simple",
+      "file": "seeds/group-simple.pagx",
+      "description": "Family 4: one transformed Group (anchor/position/rotation/scale/alpha) in a plain host; no text, no animation.",
+      "anchors": {
+        "group_rect": "//Group/Rectangle"
+      },
+      "family": "group-instance-repeater",
+      "source": "seed",
+      "category": "group-repeater"
+    },
+    {
+      "id": "composition-instances",
+      "file": "seeds/composition-instances.pagx",
+      "description": "Family 4: one Composition mounted by two Layers with different transforms; no text, no animation.",
+      "anchors": {
+        "instances": "//Layer[@composition='@badge']"
+      },
+      "family": "group-instance-repeater",
+      "source": "seed",
+      "category": "group-repeater"
+    },
+    {
+      "id": "repeater-static",
+      "file": "seeds/repeater-static.pagx",
+      "description": "Family 4: static Repeater with 5 copies and alpha fade; no text, no animation.",
+      "anchors": {
+        "repeater_rect": "//Repeater/../Rectangle"
+      },
+      "family": "group-instance-repeater",
+      "source": "seed",
+      "category": "group-repeater"
+    },
+    {
+      "id": "repeater-anim-copies",
+      "file": "seeds/repeater-anim-copies.pagx",
+      "description": "Family 4: animated Repeater whose copies channel runs 1 -> 5.",
+      "anchors": {
+        "repeater_rect": "//Repeater/../Rectangle"
+      },
+      "family": "group-instance-repeater",
+      "source": "seed",
+      "category": "group-repeater"
+    },
+    {
+      "id": "shadow-drop",
+      "file": "seeds/shadow-drop.pagx",
+      "description": "Family 5: single rounded rect with DropShadowStyle; no text, no animation.",
+      "anchors": {
+        "drop_shadow": "//DropShadowStyle"
+      },
+      "family": "filter-layout",
+      "source": "seed",
+      "category": "filter-shadow"
+    },
+    {
+      "id": "filter-blur",
+      "file": "seeds/filter-blur.pagx",
+      "description": "Family 5: single rounded rect with BlurFilter; no text, no animation.",
+      "anchors": {
+        "blur_filter": "//BlurFilter"
+      },
+      "family": "filter-layout",
+      "source": "seed",
+      "category": "filter-shadow"
+    },
+    {
+      "id": "scrollrect-clip",
+      "file": "seeds/scrollrect-clip.pagx",
+      "description": "Family 5: clipping layer carrying scrollRect over an oversized gradient rect; no text, no animation.",
+      "anchors": {
+        "scroll_rect": "//Layer[@scrollRect]"
+      },
+      "family": "filter-layout",
+      "source": "seed",
+      "category": "layout-scroll"
+    },
+    {
+      "id": "flex-bordered",
+      "file": "seeds/flex-bordered.pagx",
+      "description": "Family 6: horizontal flex host with two bordered inside-stroke flex items; no text, no animation.",
+      "anchors": {
+        "flex_item_fill": "//Fill[@color='#DBEAFE']"
+      },
+      "family": "filter-layout",
+      "source": "seed",
+      "category": "layout-scroll"
+    },
+    {
+      "id": "perspective-anim-3d",
+      "file": "seeds/perspective-anim-3d.pagx",
+      "description": "Family 6: perspective Layer with animated matrix3D channel; no text.",
+      "anchors": {
+        "box": "//Layer[@perspective]"
+      },
+      "family": "animation-3d",
+      "source": "seed",
+      "category": "animation-3d"
+    },
+    {
+      "id": "anim-target-x",
+      "file": "seeds/anim-target-x.pagx",
+      "description": "Family 6: 2D x-channel animated rect target; no text.",
+      "anchors": {
+        "mover": "//Layer[@id='mover']"
+      },
+      "family": "animation-3d",
+      "source": "seed",
+      "category": "animation-3d"
+    },
+    {
+      "id": "two-solid-layers",
+      "file": "seeds/two-solid-layers.pagx",
+      "family": "shell-background",
+      "source": "seed",
+      "description": "Two overlapping sibling solid layers; both backgrounds must survive and stay stable.",
+      "anchors": {
+        "back_fill": "//Fill[@color='#123456']",
+        "front_fill": "//Fill[@color='#F59E0B']"
+      },
+      "category": "overall"
+    },
+    {
+      "id": "two-fills",
+      "file": "seeds/two-fills.pagx",
+      "family": "shell-background",
+      "source": "seed",
+      "description": "One layer with two shapes/fills; host background folding must not lose either fill.",
+      "anchors": {
+        "solid_fill": "//Fill[@color='#123456']",
+        "accent_fill": "//Fill[@color='#F59E0B']"
+      },
+      "category": "overall"
+    },
+    {
+      "id": "root-overflow",
+      "file": "seeds/root-overflow.pagx",
+      "family": "shell-background",
+      "source": "seed",
+      "description": "Child extends past the canvas edge; root clipping must survive shell handling.",
+      "anchors": {
+        "overflow_fill": "//Fill[@color='#EF4444']"
+      },
+      "category": "overall"
+    },
+    {
+      "id": "full-size-panel",
+      "file": "seeds/full-size-panel.pagx",
+      "family": "shell-background",
+      "source": "seed",
+      "description": "Full-canvas business layer with a child; shell removal must keep the real layer.",
+      "anchors": {
+        "panel_fill": "//Fill[@color='#E0F2FE']",
+        "badge_fill": "//Fill[@color='#F59E0B']"
+      },
+      "category": "overall"
+    },
+    {
+      "id": "res-pagx-stroke-align",
+      "file": "resources/pagx_to_html/stroke_align.pagx",
+      "family": "res-static",
+      "source": "resources",
+      "description": "Existing resource: static inside/center/outside stroke alignment sample.",
+      "category": "stroke-mask-clip"
+    },
+    {
+      "id": "res-pagx-clip-mask",
+      "file": "resources/pagx_to_html/clip_and_mask.pagx",
+      "family": "res-static",
+      "source": "resources",
+      "description": "Existing resource: clip and mask sample.",
+      "category": "stroke-mask-clip"
+    },
+    {
+      "id": "res-pagx-text-rich",
+      "file": "resources/pagx_to_html/text_rich.pagx",
+      "family": "res-static",
+      "source": "resources",
+      "description": "Existing resource: rich/multiline text box sample.",
+      "category": "text"
+    },
+    {
+      "id": "res-anim-boundary-loop",
+      "file": "resources/pagx_to_html/animations/boundary/02_last_key_before_end_loop.pagx",
+      "family": "res-anim",
+      "source": "resources",
+      "description": "Existing resource: loop animation whose last key sits before the duration end.",
+      "category": "animation-3d"
+    },
+    {
+      "id": "res-anim-boundary-duplicate",
+      "file": "resources/pagx_to_html/animations/boundary/04_duplicate_key_time.pagx",
+      "family": "res-anim",
+      "source": "resources",
+      "description": "Existing resource: duplicate key time producing a discrete jump.",
+      "category": "animation-3d"
+    },
+    {
+      "id": "res-anim-once-delay",
+      "file": "resources/pagx_to_html/animations/boundary/01_first_key_after_zero_once.pagx",
+      "family": "res-anim",
+      "source": "resources",
+      "description": "Existing resource: once animation whose first key is after zero.",
+      "category": "animation-3d"
+    },
+    {
+      "id": "res-anim-short-ease",
+      "file": "resources/pagx_to_html/animations/single/07_short_ease_in_long_timeline.pagx",
+      "family": "res-anim",
+      "source": "resources",
+      "description": "Existing resource: short eased segment inside a long timeline.",
+      "category": "animation-3d"
+    },
+    {
+      "id": "res-anim-matrix-anchor",
+      "file": "resources/pagx_to_html/animations/layer/04c_matrix_with_anchor.pagx",
+      "family": "res-anim",
+      "source": "resources",
+      "description": "Existing resource: matrix animation with an anchor/pivot.",
+      "category": "animation-3d"
+    },
+    {
+      "id": "res-html-card",
+      "file": "resources/html/card.html",
+      "family": "res-html",
+      "source": "resources",
+      "description": "Existing HTML seed: flex profile card with text, radius and shadow.",
+      "category": "layout-scroll"
+    },
+    {
+      "id": "res-html-fade",
+      "file": "resources/html/animations/css/01_opacity_fade.html",
+      "family": "res-html",
+      "source": "resources",
+      "description": "Existing HTML seed: opacity loop animation.",
+      "category": "animation-3d"
+    },
+    {
+      "id": "res-html-cubic-bezier",
+      "file": "resources/html/animations/css/09_timing_cubic_bezier.html",
+      "family": "res-html",
+      "source": "resources",
+      "description": "Existing HTML seed: cubic-bezier timing animation.",
+      "category": "animation-3d"
+    },
+    {
+      "id": "res-html-once",
+      "file": "resources/html/animations/css/12_iteration_once.html",
+      "family": "res-html",
+      "source": "resources",
+      "description": "Existing HTML seed: once iteration animation.",
+      "category": "animation-3d"
+    }
+  ],
+  "chapters": [
+    {
+      "id": "overall",
+      "title": "整体：文档壳 / 纯色背景 / 画布裁剪"
+    },
+    {
+      "id": "text",
+      "title": "文字"
+    },
+    {
+      "id": "stroke-mask-clip",
+      "title": "描边 / 遮罩 / 裁剪 / 渐变"
+    },
+    {
+      "id": "image-svg",
+      "title": "图片与 SVG"
+    },
+    {
+      "id": "group-repeater",
+      "title": "组合变换 / 实例 / Repeater"
+    },
+    {
+      "id": "filter-shadow",
+      "title": "滤镜与阴影"
+    },
+    {
+      "id": "layout-scroll",
+      "title": "布局 / 边框 / 滚动裁剪"
+    },
+    {
+      "id": "animation-3d",
+      "title": "动画与 3D"
+    }
+  ]
+}

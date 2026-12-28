@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Repeater family: static Repeater with 5 copies + alpha fade, no text, no animation. -->
+<pagx width="240" height="80">
+  <Layer left="0" right="0" top="0" bottom="0">
+    <Rectangle left="0" right="0" top="0" bottom="0"/>
+    <Fill color="#FFFFFF"/>
+  </Layer>
+  <Layer width="200" height="55" left="20" top="12">
+    <Rectangle position="20,27" size="35,35" roundness="8"/>
+    <Fill color="#3B82F6"/>
+    <Repeater copies="5" position="40,5" endAlpha="0.2" order="belowOriginal"/>
+  </Layer>
+</pagx>
