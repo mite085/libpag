@@ -23,6 +23,7 @@
 #include <utility>
 #include "pagx/FontConfig.h"
 #include "pagx/SystemFonts.h"
+#include "pagx/html/HTMLDocumentShell.h"
 #include "pagx/html/importer/HTMLDetail.h"
 #include "pagx/html/importer/HTMLSubsetTransformer.h"
 #include "pagx/nodes/Animation.h"
@@ -814,12 +815,6 @@ Layer* HTMLParserContext::wrapInCameraLayer(Layer* parent, Layer* child,
 
 namespace {
 
-// Reserved `name` markers written by HTMLExporter's document wrappers (html-snapshot forwards
-// author `name` attributes). They let the importer restore the document directly instead of
-// materialising the wrappers as helper Layers on every round-trip.
-constexpr const char* kPagxViewportMarker = "__pagx_viewport__";
-constexpr const char* kPagxRootMarker = "__pagx_root__";
-
 bool IsShellMetadataElement(const std::shared_ptr<DOMNode>& node) {
   if (node->type != DOMNodeType::Element) {
     return false;
@@ -869,12 +864,13 @@ Layer* HTMLParserContext::convertBody(const std::shared_ptr<DOMNode>& body, floa
   HTMLInheritedStyle inherited = _styleCascade->resolveInheritedStyle(body, HTMLInheritedStyle{});
   HTMLBoxAttributes box = _styleCascade->computeBoxAttributes(body);
 
-  // HTMLExporter tags its viewport/root wrappers with reserved name markers. Unwrap them so an
-  // exported document round-trips back to its own layers instead of accumulating body/viewport/
-  // root helper Layers on every pass. Plain authored HTML never carries these markers and keeps
-  // the regular body-layer path below.
-  if (auto viewport = FindMarkedShellChild(body, kPagxViewportMarker); viewport != nullptr) {
-    auto shellRoot = FindMarkedShellChild(viewport, kPagxRootMarker);
+  // HTMLExporter tags its viewport/root wrappers with reserved name markers (see
+  // HTMLDocumentShell.h). Unwrap them so an exported document round-trips back to its own layers
+  // instead of accumulating body/viewport/root helper Layers on every pass. Plain authored HTML
+  // never carries these markers and keeps the regular body-layer path below.
+  if (auto viewport = FindMarkedShellChild(body, HTML_DOCUMENT_VIEWPORT_MARKER);
+      viewport != nullptr) {
+    auto shellRoot = FindMarkedShellChild(viewport, HTML_DOCUMENT_ROOT_MARKER);
     if (shellRoot != nullptr && !HTMLLayerBuilder::hasBackgroundVisuals(box) &&
         box.padding.isZero() && !box.displayFlex && !box.gapSet) {
       HTMLInheritedStyle childInherited = inherited;

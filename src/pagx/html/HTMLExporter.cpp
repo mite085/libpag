@@ -28,6 +28,7 @@
 #include <unordered_set>
 #include "pagx/html/HTMLAnimationWriter.h"
 #include "pagx/html/HTMLBuilder.h"
+#include "pagx/html/HTMLDocumentShell.h"
 #include "pagx/html/HTMLStyleExtractor.h"
 #include "pagx/html/HTMLTextureFilterRenderer.h"
 #include "pagx/html/HTMLWriter.h"
@@ -253,7 +254,9 @@ static std::string WrapAsHTMLDocument(const std::string& fragment, float width, 
   result += "html { margin:0;padding:0;min-width:" + w + "px;min-height:" + h + "px }\n";
   result += "body { " + bodyStyle + " }\n";
   result += "</style>\n</head>\n<body>\n";
-  result += "<div data-pagx-viewport name=\"__pagx_viewport__\" style=\"" + viewportStyle + "\">\n";
+  result += "<div data-pagx-viewport name=\"";
+  result += HTML_DOCUMENT_VIEWPORT_MARKER;
+  result += "\" style=\"" + viewportStyle + "\">\n";
   result += fragment + "\n</div>\n";
   result += "</body>\n</html>\n";
   return result;
@@ -403,9 +406,10 @@ std::string BuildHTML(PAGXDocument& doc, HTMLOutputMode mode, const HTMLExporter
                           "px;height:" + CssFloatToString(doc.height) + "px;overflow:hidden";
   html.openTag("div");
   html.addAttr("data-pagx-version", "1.0");
-  // Reserved name marker: html-snapshot forwards author `name` attributes, so the importer can
+  // Reserved shell marker: html-snapshot forwards author `name` attributes, so the importer can
   // recognise and unwrap the exported document shell instead of turning it into new helper layers.
-  html.addAttr("name", "__pagx_root__");
+  // See HTMLDocumentShell.h for the full export/snapshot/import contract.
+  html.addAttr("name", HTML_DOCUMENT_ROOT_MARKER);
   html.addAttr("style", rootStyle);
   html.closeTagStart();
 
