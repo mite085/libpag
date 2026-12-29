@@ -2342,7 +2342,7 @@ void HTMLWriter::applyLayerStylesAndFilters(const Layer* layer,
 
   std::string boxShadowValue;
   std::string boxShadowBorderRadius;
-  std::vector<std::pair<std::string, std::string>> pendingSiblingShadows;
+  std::vector<PendingSiblingShadow> pendingSiblingShadows;
   if (bakedTexture == nullptr) {
     std::vector<const DropShadowStyle*> pendingFilterDropShadows;
     bool hasNestedDomContent = !layer->children.empty() || layer->composition != nullptr;
@@ -2408,19 +2408,7 @@ void HTMLWriter::applyLayerStylesAndFilters(const Layer* layer,
               filterValues += filterRef;
               pendingFilterDropShadows.clear();
             }
-            std::string shadowStyle =
-                "position:absolute;left:" + CssFloatToString(shape.left + shadow->offsetX) +
-                "px;top:" + CssFloatToString(shape.top + shadow->offsetY) +
-                "px;width:" + CssFloatToString(shape.width) +
-                "px;height:" + CssFloatToString(shape.height) +
-                "px;background-color:" + ColorToRGBA(shadow->color);
-            if (!shape.radius.empty()) {
-              shadowStyle += ";border-radius:" + shape.radius;
-            }
             float blurAvg = (shadow->blurX + shadow->blurY) * 0.5f;
-            if (blurAvg > 0) {
-              shadowStyle += ";filter:blur(" + CssFloatToString(blurAvg) + "px)";
-            }
             std::string shadowId = {};
             auto idIt = _ctx->animation.shadowStyleIds.find(shadow);
             if (idIt != _ctx->animation.shadowStyleIds.end()) {
@@ -2440,7 +2428,41 @@ void HTMLWriter::applyLayerStylesAndFilters(const Layer* layer,
               }
               _ctx->animation.shadowBoxes[shadow] = box;
             }
-            pendingSiblingShadows.emplace_back(shadowId, std::move(shadowStyle));
+            PendingSiblingShadow sibling = {};
+            sibling.id = shadowId;
+            if (!shadowId.empty()) {
+              // Animated shadows keep the historical single-div target: the frame rewrites the
+              // offset, size, colour, radius and blur on that one element.
+              sibling.outerStyle =
+                  "position:absolute;left:" + CssFloatToString(shape.left + shadow->offsetX) +
+                  "px;top:" + CssFloatToString(shape.top + shadow->offsetY) +
+                  "px;width:" + CssFloatToString(shape.width) +
+                  "px;height:" + CssFloatToString(shape.height) +
+                  "px;background-color:" + ColorToRGBA(shadow->color);
+              if (!shape.radius.empty()) {
+                sibling.outerStyle += ";border-radius:" + shape.radius;
+              }
+              if (blurAvg > 0) {
+                sibling.outerStyle += ";filter:blur(" + CssFloatToString(blurAvg) + "px)";
+              }
+            } else {
+              sibling.outerStyle =
+                  "position:absolute;left:" + CssFloatToString(shape.left + shadow->offsetX) +
+                  "px;top:" + CssFloatToString(shape.top + shadow->offsetY) +
+                  "px;width:" + CssFloatToString(shape.width) +
+                  "px;height:" + CssFloatToString(shape.height) + "px";
+              if (blurAvg > 0) {
+                sibling.outerStyle += ";filter:blur(" + CssFloatToString(blurAvg) + "px)";
+              }
+              sibling.innerStyle =
+                  "position:absolute;left:0px;top:0px;width:" + CssFloatToString(shape.width) +
+                  "px;height:" + CssFloatToString(shape.height) +
+                  "px;background-color:" + ColorToRGBA(shadow->color);
+              if (!shape.radius.empty()) {
+                sibling.innerStyle += ";border-radius:" + shape.radius;
+              }
+            }
+            pendingSiblingShadows.push_back(std::move(sibling));
             continue;
           }
         }
@@ -2818,13 +2840,21 @@ void HTMLWriter::writeLayerContent(HTMLBuilder& out, const Layer* layer, LayerCo
 
   // Emit sibling-div DropShadow shadows first so they sit beneath both belowStyles-driven
   // elements and the layer's own contents/children in painter's order.
-  for (const auto& shadowStyle : state.filterStyle.pendingSiblingShadows) {
+  for (const auto& shadow : state.filterStyle.pendingSiblingShadows) {
     out.openTag("div");
-    if (!shadowStyle.first.empty()) {
-      out.addAttr("id", shadowStyle.first);
+    if (!shadow.id.empty()) {
+      out.addAttr("id", shadow.id);
     }
-    out.addAttr("style", shadowStyle.second);
+    out.addAttr("style", shadow.outerStyle);
+    if (shadow.innerStyle.empty()) {
+      out.closeTagSelfClosing();
+      continue;
+    }
+    out.closeTagStart();
+    out.openTag("div");
+    out.addAttr("style", shadow.innerStyle);
     out.closeTagSelfClosing();
+    out.closeTag();
   }
 
   for (auto& [styleType, layerStyle] : state.filterStyle.belowStyles) {
@@ -2958,6 +2988,16 @@ void HTMLWriter::writeLayerContent(HTMLBuilder& out, const Layer* layer, LayerCo
     _ctx->fontHoistSignature = {};
   }
 
+  bool wrapSolidPaint = !state.filterStyle.pendingSiblingShadows.empty();
+  for (const auto& shadow : state.filterStyle.pendingSiblingShadows) {
+    if (shadow.innerStyle.empty()) {
+      wrapSolidPaint = false;
+      break;
+    }
+  }
+  bool savedWrapSolidPaint = _ctx->wrapSolidCSSPaintBoxes;
+  _ctx->wrapSolidCSSPaintBoxes = wrapSolidPaint;
+
   if (state.filterStyle.useMirrorTile) {
     // Simulate BlurFilter.tileMode=Mirror with 3x3 copies under a shared blur window.
     auto* blur = static_cast<const BlurFilter*>(layer->filters[0]);
@@ -3019,6 +3059,7 @@ void HTMLWriter::writeLayerContent(HTMLBuilder& out, const Layer* layer, LayerCo
   } else {
     writeLayerInner(out, layer, contentAlpha, state.childDistribute, state.isFlexContainer);
   }
+  _ctx->wrapSolidCSSPaintBoxes = savedWrapSolidPaint;
 
   for (auto& [styleType, layerStyle] : state.filterStyle.aboveStyles) {
     auto blendStr = BlendModeToMixBlendMode(layerStyle->blendMode);

@@ -2927,6 +2927,42 @@ CLI_TEST(PAGXHtmlTest, StyleShadows) {
   // Background blur → backdrop-filter
 }
 
+// A static DropShadowStyle uses the same outer-box + inner-paint shape as the Layers produced by
+// re-importing it. This keeps the first export structurally aligned with later round trips.
+CLI_TEST(PAGXHtmlTest, StaticDropShadowUsesNestedPaintBoxes) {
+  pagx::HTMLExportOptions options;
+  options.extractStyleSheet = false;
+  auto html = LoadXMLAndConvert(R"(<pagx width="160" height="160">
+  <Layer left="0" right="0" top="0" bottom="0">
+    <Rectangle left="0" right="0" top="0" bottom="0"/>
+    <Fill color="#FFFFFF"/>
+  </Layer>
+  <Layer name="card" width="100" height="100" left="30" top="30">
+    <Rectangle position="50,50" size="80,80" roundness="12"/>
+    <Fill color="#3B82F6"/>
+    <DropShadowStyle offsetX="4" offsetY="8" blurX="16" blurY="16" color="#00000060"/>
+  </Layer>
+</pagx>)",
+                                options);
+  ASSERT_FALSE(html.empty());
+  auto shadowOuter =
+      html.find("position:absolute;left:14px;top:18px;width:80px;height:80px;filter:blur(16px)");
+  ASSERT_NE(shadowOuter, std::string::npos) << html;
+  auto shadowInner = html.find(
+      "position:absolute;left:0;top:0;width:80px;height:80px;background-color:rgba(0,0,0,0.3765);"
+      "border-radius:12px");
+  ASSERT_NE(shadowInner, std::string::npos) << html;
+  auto cardOuter = html.find("position:absolute;left:10px;top:10px;width:80px;height:80px");
+  ASSERT_NE(cardOuter, std::string::npos) << html;
+  auto cardInner = html.find(
+      "position:absolute;left:0;top:0;width:80px;height:80px;border-radius:12px;background-color:"
+      "#3B82F6");
+  ASSERT_NE(cardInner, std::string::npos) << html;
+  EXPECT_LT(shadowOuter, shadowInner);
+  EXPECT_LT(shadowInner, cardOuter);
+  EXPECT_LT(cardOuter, cardInner);
+}
+
 // =============================================================================
 // Layer filters
 // =============================================================================

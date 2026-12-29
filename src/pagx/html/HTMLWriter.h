@@ -391,6 +391,11 @@ class HTMLWriterContext {
   float savedChildLayerOffsetX = 0;
   float savedChildLayerOffsetY = 0;
 
+  // Set only while writing a layer that emits non-animated sibling DropShadowStyle boxes. Those
+  // shadows and the layer's own solid CSS paints use the same outer-box + inner-paint DOM shape as
+  // the Layers produced by re-importing them, so the first export already has the stable structure.
+  bool wrapSolidCSSPaintBoxes = false;
+
   // Set by writeLayer before emitting the layer's contents. When non-empty, the layer has hoisted
   // font CSS onto its own style attribute, so child Text spans should skip the font-* properties
   // that are already covered by this signature. Reset to empty when leaving the layer.
@@ -900,10 +905,19 @@ class HTMLWriter {
     const TextModifier* curTextModifier = nullptr;
   };
 
+  struct PendingSiblingShadow {
+    std::string id = {};
+    // The legacy animated form keeps every declaration on one div (innerStyle is empty). The
+    // normalized static form splits it into an outer positioned/filter box and an inner paint box,
+    // matching the DOM a Layer with the same blur filter and solid fill produces after a round trip.
+    std::string outerStyle = {};
+    std::string innerStyle = {};
+  };
+
   struct LayerFilterStyleState {
     std::vector<std::pair<NodeType, const LayerStyle*>> belowStyles = {};
     std::vector<std::pair<NodeType, const LayerStyle*>> aboveStyles = {};
-    std::vector<std::pair<std::string, std::string>> pendingSiblingShadows = {};
+    std::vector<PendingSiblingShadow> pendingSiblingShadows = {};
     bool useMirrorTile = false;
     float mirrorTileWidth = 0;
     float mirrorTileHeight = 0;
