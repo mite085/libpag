@@ -198,6 +198,7 @@ def compare_frames(first: Path, second: Path):
             "max_channel_delta": None,
             "total_pixels": int(image_a.shape[0] * image_a.shape[1]),
             "diff_ratio": None,
+            "mean_delta": None,
         }
     delta = np.abs(image_a - image_b)
     differing = delta.max(axis=2) > 0
@@ -209,6 +210,7 @@ def compare_frames(first: Path, second: Path):
         "max_channel_delta": max_delta,
         "total_pixels": total,
         "diff_ratio": diff_pixels / total if total else 0.0,
+        "mean_delta": float(delta.sum()) / total if total else 0.0,
     }
 
 
@@ -219,6 +221,7 @@ def classify_effect(item):
         item.get("diff_pixels"),
         item.get("max_channel_delta"),
         item.get("total_pixels") or 1,
+        item.get("mean_delta"),
     )
 
 
@@ -246,6 +249,7 @@ def summarize_axis(items, animated, rendered):
         )
         entry["diff_pixels"] = max((item.get("diff_pixels") or 0) for item in entry["frames"])
         entry["max_ratio"] = max((item.get("diff_ratio") or 0.0) for item in entry["frames"])
+        entry["mean_delta"] = max((item.get("mean_delta") or 0.0) for item in entry["frames"])
         entry.pop("frames", None)
     if not tiers:
         return {"tier": "unknown", "label": "未测", "by_round": {}}

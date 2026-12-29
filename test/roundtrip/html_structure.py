@@ -644,7 +644,7 @@ def grade_transition(prev: dict, cur: dict) -> dict:
     }
 
 
-def classify_effect(diff_pixels, max_delta, total_pixels):
+def classify_effect(diff_pixels, max_delta, total_pixels, mean_delta=None):
     """Grades one rendered-frame comparison: green / yellow / red."""
     if diff_pixels is None:
         return "red"
@@ -654,5 +654,11 @@ def classify_effect(diff_pixels, max_delta, total_pixels):
     if max_delta is not None and max_delta <= 8:
         return "yellow"
     if max_delta is not None and ratio <= 0.01 and max_delta <= 32:
+        return "yellow"
+    # A high-contrast 1px antialiasing edge offsets only a handful of pixels but always trips the
+    # max-delta caps above. Give that case a middle tier using the whole-image mean channel error:
+    # a small affected area whose total error stays below one 8-bit level per pixel is a minor
+    # visual difference, not an obvious one.
+    if mean_delta is not None and ratio <= 0.02 and mean_delta <= 1.0:
         return "yellow"
     return "red"
