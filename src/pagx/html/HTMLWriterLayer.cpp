@@ -2577,12 +2577,42 @@ void HTMLWriter::ExpandStrokePaddedExtent(const std::vector<Element*>& elems,
   }
 }
 
+// A clipToBounds layer whose generated scrollRect covers its whole border box clips exactly like
+// `overflow:hidden` on the layer's own div. Folding it there removes the extra clip/content wrapper
+// pair that would otherwise be re-imported as two more helper layers on every round trip.
+bool HTMLWriter::scrollRectFoldsIntoSelf(const Layer* layer, bool isFlexItem) const {
+  if (layer == nullptr || !layer->clipToBounds || !layer->hasScrollRect || isFlexItem ||
+      layer->mask != nullptr || layer->composition != nullptr || layer->preserve3D ||
+      !layer->filters.empty() || !layer->styles.empty() || layer->layout != LayoutMode::None ||
+      !layer->padding.isZero()) {
+    return false;
+  }
+  for (auto* element : layer->contents) {
+    if (element != nullptr && element->nodeType() == NodeType::Repeater) {
+      return false;
+    }
+  }
+  const auto& animation = _ctx->animation;
+  if (animation.matrixDrivenLayers.count(layer) != 0 ||
+      animation.poseDrivenLayers.count(layer) != 0 || animation.visibleLayers.count(layer) != 0 ||
+      animation.groupedAlphaLayers.count(layer) != 0 ||
+      animation.animatedMaskHosts.count(layer) != 0) {
+    return false;
+  }
+  const auto& rect = layer->scrollRect;
+  auto bounds = layer->layoutBounds();
+  return FloatNearlyZero(rect.x) && FloatNearlyZero(rect.y) &&
+         FloatNearlyZero(rect.width - bounds.width) && FloatNearlyZero(rect.height - bounds.height);
+}
+
 HTMLWriter::LayerLayoutStyle HTMLWriter::buildLayerLayoutStyle(
     const Layer* layer, const BakedTextureLayer* bakedTexture, bool isFlexItem,
     LayoutMode parentLayout) {
   LayerLayoutStyle result = {};
   result.isFlexContainer = layer->layout != LayoutMode::None;
   result.needScrollRectWrapper = layer->hasScrollRect && bakedTexture == nullptr;
+  result.scrollRectOnSelf =
+      result.needScrollRectWrapper && scrollRectFoldsIntoSelf(layer, isFlexItem);
   result.style.reserve(300);
   auto& style = result.style;
 
@@ -3289,6 +3319,12 @@ void HTMLWriter::writeLayer(HTMLBuilder& out, const Layer* layer, float parentAl
     }
     style += "visibility:hidden";
   }
+  if (layoutStyle.scrollRectOnSelf) {
+    if (!style.empty()) {
+      style += ';';
+    }
+    style += "overflow:hidden";
+  }
   out.openTag("div");
   // A Composition may be mounted more than once: each animated child Layer needs its own DOM id
   // and timing even though all instances share the same source Layer node.
@@ -3386,7 +3422,7 @@ void HTMLWriter::writeLayer(HTMLBuilder& out, const Layer* layer, float parentAl
   contentState.childDistribute = childDistribute;
   contentState.fadeActive = fadeScope.active;
   contentState.isFlexContainer = isFlexContainer;
-  contentState.needScrollRectWrapper = needScrollRectWrapper;
+  contentState.needScrollRectWrapper = needScrollRectWrapper && !layoutStyle.scrollRectOnSelf;
   contentState.fontHoisted = fontHoisted;
   writeLayerContent(out, layer, std::move(contentState));
 

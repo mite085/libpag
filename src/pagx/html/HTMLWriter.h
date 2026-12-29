@@ -937,6 +937,7 @@ class HTMLWriter {
     std::string scrollRectStyle = {};
     bool isFlexContainer = false;
     bool needScrollRectWrapper = false;
+    bool scrollRectOnSelf = false;
   };
 
   struct LayerContentState {
@@ -1146,6 +1147,7 @@ class HTMLWriter {
   // emitted separately so this layout contract does not depend on the shape of the rendered subtree.
   LayerLayoutStyle buildLayerLayoutStyle(const Layer* layer, const BakedTextureLayer* bakedTexture,
                                          bool isFlexItem, LayoutMode parentLayout);
+  bool scrollRectFoldsIntoSelf(const Layer* layer, bool isFlexItem) const;
 
   // Emits the effect layers and actual subtree after writeLayer has opened the outer element.
   // Scroll and mirror wrappers are owned here so content never reinterprets layer layout state.
