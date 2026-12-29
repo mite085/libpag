@@ -1204,6 +1204,80 @@ static bool BoxHasNonTextVisuals(const HTMLBoxAttributes& box) {
   return !box.mixBlendMode.empty() && box.mixBlendMode != "normal";
 }
 
+static bool IsAnonymousStyleOnlyDiv(const std::shared_ptr<DOMNode>& node) {
+  if (node == nullptr || node->type != DOMNodeType::Element || node->name != "div" ||
+      node->attributes.size() != 1 || node->attributes[0].name != "style") {
+    return false;
+  }
+  return true;
+}
+
+static bool IsPlainAbsoluteWrapperBox(const HTMLBoxAttributes& box) {
+  if (!box.absolute || HTMLLayerBuilder::hasBackgroundVisuals(box) || box.backgroundClipText ||
+      box.displayFlex || box.paddingSet || box.gapSet) {
+    return false;
+  }
+  if (!box.filter.empty() || !box.backdropFilter.empty() || !box.maskImage.empty() ||
+      !box.clipPathRef.empty()) {
+    return false;
+  }
+  if (box.transform.valid || box.preserve3D) {
+    return false;
+  }
+  if (box.opacitySet && box.opacity != 1.0f) {
+    return false;
+  }
+  return box.mixBlendMode.empty() || box.mixBlendMode == "normal";
+}
+
+static bool HasElementChild(const std::shared_ptr<DOMNode>& parent) {
+  for (auto child = parent->getFirstChild(); child; child = child->getNextSibling()) {
+    if (child->type == DOMNodeType::Element) {
+      return true;
+    }
+  }
+  return false;
+}
+
+std::shared_ptr<DOMNode> HTMLParserContext::tryAbsorbExportedScrollRect(
+    const std::shared_ptr<DOMNode>& element, const HTMLBoxAttributes& box, Layer* layer) {
+  if (element == nullptr || layer == nullptr || box.displayFlex || box.backgroundClipText ||
+      HTMLLayerBuilder::hasBackgroundVisuals(box) || box.clipOverflow || layer->hasScrollRect ||
+      layer->clipToBounds || layer->mask != nullptr || layer->layout != LayoutMode::None ||
+      !layer->padding.isZero() || !layer->contents.empty() || !layer->children.empty()) {
+    return nullptr;
+  }
+  auto viewport = FindSingleElementChild(element);
+  if (!IsAnonymousStyleOnlyDiv(viewport)) {
+    return nullptr;
+  }
+  auto viewportBox = _styleCascade->computeBoxAttributes(viewport);
+  if (!IsPlainAbsoluteWrapperBox(viewportBox) || !viewportBox.clipOverflow ||
+      std::isnan(viewportBox.leftPx) || std::isnan(viewportBox.topPx) ||
+      std::fabs(viewportBox.leftPx) > 0.01f || std::fabs(viewportBox.topPx) > 0.01f ||
+      !std::isnan(viewportBox.widthPct) || !std::isnan(viewportBox.heightPct) ||
+      std::isnan(viewportBox.widthPx) || std::isnan(viewportBox.heightPx) ||
+      viewportBox.widthPx <= 0.0f || viewportBox.heightPx <= 0.0f) {
+    return nullptr;
+  }
+  auto offset = FindSingleElementChild(viewport);
+  if (!IsAnonymousStyleOnlyDiv(offset) || !HasElementChild(offset)) {
+    return nullptr;
+  }
+  auto offsetBox = _styleCascade->computeBoxAttributes(offset);
+  if (!IsPlainAbsoluteWrapperBox(offsetBox) || offsetBox.clipOverflow ||
+      std::isnan(offsetBox.leftPx) || std::isnan(offsetBox.topPx) ||
+      std::isnan(offsetBox.widthPx) || !std::isnan(offsetBox.widthPct) ||
+      std::fabs(offsetBox.widthPx - viewportBox.widthPx) > 0.5f) {
+    return nullptr;
+  }
+  layer->scrollRect = Rect::MakeXYWH(-offsetBox.leftPx, -offsetBox.topPx, viewportBox.widthPx,
+                                     viewportBox.heightPx);
+  layer->hasScrollRect = true;
+  layer->clipToBounds = false;
+  return offset;
+}
+
 static bool IsLayerTextHostShell(const Layer* layer) {
   return layer != nullptr && layer->styles.empty() && layer->filters.empty() &&
          layer->composition == nullptr && layer->compositionFilePath.empty() &&
@@ -1354,7 +1428,14 @@ Layer* HTMLParserContext::convertContainer(const std::shared_ptr<DOMNode>& eleme
 
   HTMLInheritedStyle childInherited = inherited;
   forwardParentCamera(box, childInherited);
-  auto child = element->getFirstChild();
+  std::shared_ptr<DOMNode> childContainer = element;
+  if (!needsInner && wrapper == layer) {
+    auto scrollContent = tryAbsorbExportedScrollRect(element, box, contentHost);
+    if (scrollContent != nullptr) {
+      childContainer = scrollContent;
+    }
+  }
+  auto child = childContainer->getFirstChild();
   while (child) {
     if (child->type == DOMNodeType::Element) {
       auto* childLayer = convertElement(child, childInherited, depth + 1);

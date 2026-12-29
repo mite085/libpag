@@ -2953,6 +2953,28 @@ CLI_TEST(PAGXHtmlTest, StaticDropShadowUsesNestedPaintBoxes) {
   EXPECT_LT(shadowInner, cardPaint);
 }
 
+// An anonymous wrapper chain around a dashed Rectangle stroke collapses into one inline SVG, so
+// the chain does not grow a new wrapper layer on every HTML round trip.
+CLI_TEST(PAGXHtmlTest, DashedStrokeWrapperChainCollapsesToSingleSvg) {
+  auto doc = pagx::PAGXImporter::FromXML(R"(<pagx width="160" height="160">
+    <Layer width="112" height="112" left="-1" top="-1" includeInLayout="false">
+      <Layer width="112" height="112" includeInLayout="false" left="0" top="0">
+        <Layer matrix="1,0,0,1,1,1">
+          <Rectangle position="55,55" size="110,110"/>
+          <Stroke color="#94A3B8" width="1" dashes="4,3"/>
+        </Layer>
+      </Layer>
+    </Layer>
+  </pagx>)");
+  pagx::HTMLExportOptions options;
+  options.extractStyleSheet = false;
+  auto html = ConvertToHTML(doc, options);
+  ASSERT_FALSE(html.empty());
+  EXPECT_EQ(html.find("transform:translate(1px,1px)"), std::string::npos) << html;
+  EXPECT_NE(html.find("stroke-dasharray=\"4,3\""), std::string::npos) << html;
+  EXPECT_NE(html.find("viewBox=\"-1 -1 112 112\""), std::string::npos) << html;
+}
+
 // =============================================================================
 // Layer filters
 // =============================================================================

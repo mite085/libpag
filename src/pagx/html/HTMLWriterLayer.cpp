@@ -3213,6 +3213,7 @@ bool HTMLWriter::writeCollapsedInlineSvg(HTMLBuilder& out, const Layer* layer) {
   std::vector<GeoInfo> geos;
   const Fill* fill = nullptr;
   const Stroke* stroke = nullptr;
+  std::vector<Element*> geometryElements;
   for (auto* element : leaf->contents) {
     auto type = element->nodeType();
     if (type == NodeType::Fill) {
@@ -3229,11 +3230,10 @@ bool HTMLWriter::writeCollapsedInlineSvg(HTMLBuilder& out, const Layer* layer) {
       stroke = static_cast<const Stroke*>(element);
       continue;
     }
-    // Only Path leaves were already exported as SVG geometry by the generic writer. Rectangle /
-    // Ellipse leaves may otherwise stay CSS divs, and percent/edge-constrained geometry would be
-    // re-measured against a different box once the wrapper sizes are dropped, so both cases keep
-    // the existing output instead of risking a visual change.
-    if (type != NodeType::Path) {
+    // Path leaves are always exported as SVG geometry. Rectangle / Ellipse leaves normally stay
+    // CSS divs (which would change shape and antialiasing if rewritten as SVG), so only collapse
+    // them when the CSS path is unavailable, e.g. a dashed Rectangle/Ellipse stroke.
+    if (type != NodeType::Path && type != NodeType::Rectangle && type != NodeType::Ellipse) {
       return false;
     }
     auto* layoutNode = LayoutNode::AsLayoutNode(element);
@@ -3244,13 +3244,34 @@ bool HTMLWriter::writeCollapsedInlineSvg(HTMLBuilder& out, const Layer* layer) {
          !std::isnan(layoutNode->centerY))) {
       return false;
     }
-    PathData pathData = PathDataFromSVGString("");
-    GeoToPathData(element, type, pathData);
-    if (pathData.isEmpty()) {
+    geometryElements.push_back(element);
+  }
+  for (auto* element : geometryElements) {
+    auto type = element->nodeType();
+    if (type != NodeType::Path) {
+      if (stroke == nullptr || stroke->dashes.empty()) {
+        return false;
+      }
+      std::vector<GeoInfo> rawGeos = {{type, element, "", nullptr}};
+      if (canCSS(rawGeos, fill, stroke, false, false)) {
+        return false;
+      }
+    }
+    std::string svgPath;
+    if (total.isIdentity() && type == NodeType::Rectangle) {
+      svgPath = RectToPathData(static_cast<const Rectangle*>(element));
+    } else {
+      PathData pathData = PathDataFromSVGString("");
+      GeoToPathData(element, type, pathData);
+      if (pathData.isEmpty()) {
+        return false;
+      }
+      svgPath = total.isIdentity() ? PathDataToSVGString(pathData)
+                                   : TransformPathDataToSVG(pathData, total);
+    }
+    if (svgPath.empty()) {
       return false;
     }
-    auto svgPath = total.isIdentity() ? PathDataToSVGString(pathData)
-                                      : TransformPathDataToSVG(pathData, total);
     geos.push_back({type, element, svgPath, nullptr});
   }
   if (geos.empty() || (fill == nullptr && stroke == nullptr)) {

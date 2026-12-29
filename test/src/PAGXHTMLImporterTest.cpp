@@ -1677,6 +1677,37 @@ PAG_TEST(PAGXHTMLImporterTest, OverflowHiddenTwoValueClipsSilently) {
   EXPECT_FALSE(HasDiagnosticContaining(doc, "overflow"));
 }
 
+// The HTML exporter encodes a scrollRect as an overflow-hidden viewport wrapper around a
+// transparent offset wrapper. Re-importing that pair must restore Layer.scrollRect instead of
+// materializing both wrappers as helper Layers.
+PAG_TEST(PAGXHTMLImporterTest, ExportedScrollRectWrappersRestoreScrollRect) {
+  auto doc = ParseFromString(R"HTML(
+    <html><body style="width:160px;height:160px">
+      <div name="scroller" style="position:absolute;left:0;top:0;width:140px;height:140px">
+        <div style="position:absolute;left:0;top:0;width:110px;height:110px;overflow:hidden">
+          <div style="position:absolute;left:-15px;top:-15px;width:110px;height:0">
+            <div style="position:absolute;left:0;top:0;width:140px;height:140px;background-color:#3B82F6"></div>
+          </div>
+        </div>
+      </div>
+    </body></html>
+  )HTML");
+  ASSERT_NE(doc, nullptr);
+  ASSERT_FALSE(doc->layers.empty());
+  ASSERT_FALSE(doc->layers.front()->children.empty());
+  auto* scroller = doc->layers.front()->children.front();
+  ASSERT_NE(scroller, nullptr);
+  EXPECT_TRUE(scroller->hasScrollRect);
+  EXPECT_FLOAT_EQ(scroller->scrollRect.x, 15.0f);
+  EXPECT_FLOAT_EQ(scroller->scrollRect.y, 15.0f);
+  EXPECT_FLOAT_EQ(scroller->scrollRect.width, 110.0f);
+  EXPECT_FLOAT_EQ(scroller->scrollRect.height, 110.0f);
+  EXPECT_FALSE(scroller->clipToBounds);
+  for (auto* child : scroller->children) {
+    EXPECT_FALSE(child->clipToBounds);
+  }
+}
+
 // Both axes `visible` leaves the box unclipped, matching CSS.
 PAG_TEST(PAGXHTMLImporterTest, OverflowVisibleTwoValueDoesNotClip) {
   auto doc = ParseFromString(R"HTML(

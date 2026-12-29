@@ -115,6 +115,12 @@ class HTMLParserContext {
                                     const HTMLInheritedStyle& inherited);
   bool tryAbsorbMarkedTextWrapper(Layer* host, const HTMLBoxAttributes& box);
 
+  // Recognizes the exported scrollRect wrapper pair (absolute overflow:hidden viewport containing a
+  // transparent absolute offset box) and restores Layer.scrollRect instead of materializing both
+  // wrappers as helper Layers. Returns the offset element whose children are the real content.
+  std::shared_ptr<DOMNode> tryAbsorbExportedScrollRect(const std::shared_ptr<DOMNode>& element,
+                                                       const HTMLBoxAttributes& box, Layer* layer);
+
   // <img> conversion.
   Layer* convertImage(const std::shared_ptr<DOMNode>& element, const HTMLBoxAttributes& box);
 
