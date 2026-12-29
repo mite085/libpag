@@ -1478,9 +1478,9 @@ bool HTMLWriter::canCSS(const std::vector<GeoInfo>& geos, const Fill* fill, cons
     // (HTML -> PAGX stores Stroke align=Inside on the same Rectangle) from growing an inline SVG
     // clip/mask chain on every export.
     const GeoInfo& geo = geos[0];
-    if (fill != nullptr || stroke->align != StrokeAlign::Inside ||
-        stroke->color == nullptr || stroke->color->nodeType() != NodeType::SolidColor ||
-        !(stroke->width > 0.0f) || StrokeHasDashes(stroke) || stroke->join != LineJoin::Miter ||
+    if (stroke->align != StrokeAlign::Inside || stroke->color == nullptr ||
+        stroke->color->nodeType() != NodeType::SolidColor || !(stroke->width > 0.0f) ||
+        StrokeHasDashes(stroke) || stroke->join != LineJoin::Miter ||
         geo.type != NodeType::Rectangle || !geo.modifiedPathData.empty()) {
       return false;
     }
@@ -1488,6 +1488,15 @@ bool HTMLWriter::canCSS(const std::vector<GeoInfo>& geos, const Fill* fill, cons
         _ctx->animation.elementIds.count(geos[0].element) > 0 ||
         _ctx->animation.elementIds.count(stroke->color) > 0) {
       return false;
+    }
+    if (fill != nullptr) {
+      if (fill->color == nullptr || fill->color->nodeType() != NodeType::SolidColor ||
+          fill->fillRule == FillRule::EvenOdd || fill->blendMode != BlendMode::Normal ||
+          stroke->blendMode != BlendMode::Normal ||
+          _ctx->animation.elementIds.count(fill) > 0 ||
+          _ctx->animation.elementIds.count(fill->color) > 0) {
+        return false;
+      }
     }
   }
   // A gradient the animation pass drives needs its SVG definition: the CSS `background` shorthand is

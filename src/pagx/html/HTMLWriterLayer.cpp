@@ -476,6 +476,7 @@ void HTMLWriter::writeElements(HTMLBuilder& out, const std::vector<Element*>& el
   }
 
   auto fillWillBePairedWithStroke = ComputeFillStrokePairing(elements, targetPlacement);
+  bool deferredShapeFill = false;
 
   // An animated TrimPath written after its painter still has to trim the shape that painter
   // flushes. Static trims keep the existing positional rule, even if another target is animated.
@@ -536,9 +537,22 @@ void HTMLWriter::writeElements(HTMLBuilder& out, const std::vector<Element*>& el
                 shapeGeos.push_back(g);
               }
             }
+            const Stroke* nextStroke = nullptr;
+            if (elemIndex + 1 < elements.size() && elements[elemIndex + 1] != nullptr &&
+                elements[elemIndex + 1]->nodeType() == NodeType::Stroke) {
+              auto* candidate = static_cast<const Stroke*>(elements[elemIndex + 1]);
+              if (candidate->placement == targetPlacement) {
+                nextStroke = candidate;
+              }
+            }
             if (!shapeGeos.empty()) {
-              paintGeos(out, shapeGeos, state.curFill, nullptr, curTextBox, a, state.hasTrim,
-                        state.curTrim, state.hasMerge, state.mergeMode);
+              if (nextStroke != nullptr &&
+                  canCSS(shapeGeos, state.curFill, nextStroke, state.hasTrim, state.hasMerge)) {
+                deferredShapeFill = true;
+              } else {
+                paintGeos(out, shapeGeos, state.curFill, nullptr, curTextBox, a, state.hasTrim,
+                          state.curTrim, state.hasMerge, state.mergeMode);
+              }
             }
           } else {
             paintGeos(out, state.geos, state.curFill, nullptr, curTextBox, a, state.hasTrim,
@@ -587,10 +601,15 @@ void HTMLWriter::writeElements(HTMLBuilder& out, const std::vector<Element*>& el
                         state.curTrim, state.hasMerge, state.mergeMode);
             }
             if (!shapeGeos.empty()) {
-              paintGeos(out, shapeGeos, nullptr, state.curStroke, curTextBox, a, state.hasTrim,
+              const Fill* shapeFill = deferredShapeFill ? state.curFill : nullptr;
+              deferredShapeFill = false;
+              paintGeos(out, shapeGeos, shapeFill, state.curStroke, curTextBox, a, state.hasTrim,
                         state.curTrim, state.hasMerge, state.mergeMode);
+            } else {
+              deferredShapeFill = false;
             }
           } else {
+            deferredShapeFill = false;
             paintGeos(out, state.geos, nullptr, state.curStroke, curTextBox, a, state.hasTrim,
                       state.curTrim, state.hasMerge, state.mergeMode);
           }

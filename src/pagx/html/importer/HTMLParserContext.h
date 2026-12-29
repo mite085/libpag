@@ -107,6 +107,7 @@ class HTMLParserContext {
                               const HTMLBoxAttributes& box);
   Layer* convertTextWrapper(const std::shared_ptr<DOMNode>& element, const HTMLBoxAttributes& box,
                             const HTMLInheritedStyle& inherited);
+  bool tryAbsorbMarkedTextWrapper(Layer* host, const HTMLBoxAttributes& box);
 
   // <img> conversion.
   Layer* convertImage(const std::shared_ptr<DOMNode>& element, const HTMLBoxAttributes& box);
@@ -328,6 +329,7 @@ class HTMLParserContext {
     float referenceHeightPx = NAN;
   };
   std::unordered_map<const DOMNode*, PendingCamera> _pendingChildCamera = {};
+  std::unordered_set<Layer*> _textWrapperLayers = {};
 
   Layer* wrapInCameraLayer(Layer* parent, Layer* child, const std::shared_ptr<DOMNode>& element,
                            const HTMLParentCamera& camera, float referenceWidthPx,
