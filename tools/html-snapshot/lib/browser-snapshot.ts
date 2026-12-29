@@ -1950,6 +1950,7 @@ function readBoxTransform(computed) {
   return { transform: t, transformOrigin: o };
 }
 
+
 // ===== Perspective cameras =====
 //
 // CSS `transform: perspective(d) ...` puts the camera *inside* the function list, so
@@ -2896,13 +2897,29 @@ function isInlineLevelSibling(node) {
 // Report whether a leading / trailing space must be re-materialised so the
 // caller can inject it back. Skipped in `pre*` modes, where `cleanLine` already
 // keeps the source spaces verbatim.
+function skipWhitespaceTextSiblings(node, direction) {
+  while (node && node.nodeType === Node.TEXT_NODE && /^\s*$/.test(node.nodeValue || '')) {
+    node = direction > 0 ? node.nextSibling : node.previousSibling;
+  }
+  return node;
+}
+
 function boundarySpacePreservation(textNode, computed) {
   const ws = String(computed.getPropertyValue('white-space') || '').trim().toLowerCase();
   if (ws.startsWith('pre')) return { leading: false, trailing: false };
   const raw = textNode.nodeValue || '';
+  // A rich-text run is an inline <span> whose text node has no siblings. The visible seam space
+  // then sits at the span boundary, not at the text-node boundary, so fall back to the inline
+  // parent element's siblings when the text is the first/last content of that parent.
+  const parent = textNode.parentElement;
+  const inlineParent = parent && isInlineLevelSibling(parent);
+  const previous = skipWhitespaceTextSiblings(textNode.previousSibling, -1) ||
+    (inlineParent ? skipWhitespaceTextSiblings(parent.previousSibling, -1) : null);
+  const next = skipWhitespaceTextSiblings(textNode.nextSibling, 1) ||
+    (inlineParent ? skipWhitespaceTextSiblings(parent.nextSibling, 1) : null);
   return {
-    leading: /^\s/.test(raw) && isInlineLevelSibling(textNode.previousSibling),
-    trailing: /\s$/.test(raw) && isInlineLevelSibling(textNode.nextSibling),
+    leading: /^\s/.test(raw) && isInlineLevelSibling(previous),
+    trailing: /\s$/.test(raw) && isInlineLevelSibling(next),
   };
 }
 
@@ -3844,6 +3861,9 @@ function multiplyColorAlpha(colorStr, factor) {
 function isInlineRunChild(el) {
   if (el.nodeType !== Node.ELEMENT_NODE) return false;
   const tag = el.tagName.toLowerCase();
+  // A hard line break is part of the inline text flow, not a box-level child. Letting it through
+  // keeps multi-line rich text in one TextBox instead of splitting every run into absolute spans.
+  if (tag === 'br') return true;
   if (!INLINE_RUN_TAGS.has(tag)) return false;
   const cs = getComputedStyle(el);
   if (!isVisible(cs, el)) return false;
@@ -4002,7 +4022,7 @@ function isInlineTextLeafCandidate(el, computed, precomputedHasChildren) {
   // inline-block child — e.g. an emoji rendered at 1.2 em, or a `<sup>`
   // whose own line-height bumps the host's used line-box — without
   // misclassifying a single-line element as wrapped.
-  if (layoutHeight > lineHeightPx * 1.5) return false;
+  if (layoutHeight > lineHeightPx * 1.5 && !el.querySelector('br')) return false;
   return true;
 }
 
@@ -4040,6 +4060,10 @@ function emitInlineRunMarkup(el, parentComputed) {
       continue;
     }
     if (c.nodeType !== Node.ELEMENT_NODE) continue;
+    if (c.tagName === 'BR') {
+      out += '<br/>';
+      continue;
+    }
     const cs = getComputedStyle(c);
     const opacityRaw = parseFloat(cs.getPropertyValue('opacity'));
     const opacityFactor = isFinite(opacityRaw) ? opacityRaw : 1;
@@ -4237,7 +4261,7 @@ function renderInlineTextLeaf(el, parentRect, rect, left, top, computed, opts) {
   // PAGX's text engine — whose intrinsic glyph metrics differ from
   // Chromium's by a sub-pixel — would otherwise risk introducing a
   // phantom wrap when the natural advance crowds the wrapper width.
-  const style = withNowrap(boxStyle);
+  const style = el.querySelector('br') ? boxStyle : withNowrap(boxStyle);
   const inner = emitInlineRunMarkup(el, computed);
   return `<span style="${style}">${inner}${overlays}</span>`;
 }
@@ -5812,6 +5836,7 @@ const HELPER_FNS = [
   mergeRectsOnSameLine,
   splitTextNodeIntoLines,
   isInlineLevelSibling,
+  skipWhitespaceTextSiblings,
   boundarySpacePreservation,
   emitTextSpans,
   emitVerticalTextSpans,
