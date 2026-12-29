@@ -3171,6 +3171,106 @@ void HTMLWriter::writeLayerContent(HTMLBuilder& out, const Layer* layer, LayerCo
   _ctx->fontHoistSignature = savedFontHoistSig;
 }
 
+// Only a scale+translate 2D matrix can be folded into the SVG viewport without changing how the
+// geometry is rasterized; anything with rotation/shear keeps the generic transform wrapper.
+static bool IsScaleTranslateMatrix(const Matrix& matrix) {
+  return IsFiniteMatrix(matrix) && matrix.b == 0.0f && matrix.c == 0.0f && matrix.a > 0.0f &&
+         matrix.d > 0.0f;
+}
+
+bool HTMLWriter::writeCollapsedInlineSvg(HTMLBuilder& out, const Layer* layer) {
+  if (_ctx->animationsActive || !_ctx->fadeVars.empty() ||
+      _ctx->bakedTextureLayers.count(layer) > 0) {
+    return false;
+  }
+  Matrix total = Matrix::Identity();
+  float alpha = 1.0f;
+  const Layer* leaf = nullptr;
+  int wrapperCount = 0;
+  for (const Layer* current = layer; current != nullptr;) {
+    if (!current->visible || !current->id.empty() || !current->name.empty() ||
+        current->mask != nullptr || current->composition != nullptr ||
+        !current->compositionFilePath.empty() || current->externalDoc != nullptr ||
+        !current->timelines.empty() || !current->styles.empty() || !current->filters.empty() ||
+        !current->customData.empty() || !current->vmContext.empty() ||
+        current->layout != LayoutMode::None || !current->padding.isZero() ||
+        current->flex != 0.0f || current->hasScrollRect || current->clipToBounds ||
+        current->preserve3D || !current->matrix3D.isIdentity() ||
+        HasLayerTransformComponents(current) || current->blendMode != BlendMode::Normal ||
+        !current->groupOpacity || !current->antiAlias || current->z != 0.0f ||
+        !FloatNearlyZero(current->anchor.x) || !FloatNearlyZero(current->anchor.y) ||
+        !IsScaleTranslateMatrix(current->matrix)) {
+      return false;
+    }
+    auto position = LayerPositionForCSS(current, false);
+    total = total * (Matrix::Translate(position.x, position.y) * current->matrix);
+    alpha *= current->alpha;
+    if (!current->contents.empty()) {
+      if (!current->children.empty()) {
+        return false;
+      }
+      leaf = current;
+      break;
+    }
+    if (current->children.size() != 1) {
+      return false;
+    }
+    current = current->children.front();
+    wrapperCount++;
+  }
+  if (leaf == nullptr || wrapperCount == 0) {
+    return false;
+  }
+  std::vector<GeoInfo> geos;
+  const Fill* fill = nullptr;
+  const Stroke* stroke = nullptr;
+  for (auto* element : leaf->contents) {
+    auto type = element->nodeType();
+    if (type == NodeType::Fill) {
+      if (fill != nullptr) {
+        return false;
+      }
+      fill = static_cast<const Fill*>(element);
+      continue;
+    }
+    if (type == NodeType::Stroke) {
+      if (stroke != nullptr) {
+        return false;
+      }
+      stroke = static_cast<const Stroke*>(element);
+      continue;
+    }
+    // Only Path leaves were already exported as SVG geometry by the generic writer. Rectangle /
+    // Ellipse leaves may otherwise stay CSS divs, and percent/edge-constrained geometry would be
+    // re-measured against a different box once the wrapper sizes are dropped, so both cases keep
+    // the existing output instead of risking a visual change.
+    if (type != NodeType::Path) {
+      return false;
+    }
+    auto* layoutNode = LayoutNode::AsLayoutNode(element);
+    if (layoutNode != nullptr &&
+        (layoutNode->hasConstraints() || !std::isnan(layoutNode->percentWidth) ||
+         !std::isnan(layoutNode->percentHeight) || !std::isnan(layoutNode->right) ||
+         !std::isnan(layoutNode->bottom) || !std::isnan(layoutNode->centerX) ||
+         !std::isnan(layoutNode->centerY))) {
+      return false;
+    }
+    PathData pathData = PathDataFromSVGString("");
+    GeoToPathData(element, type, pathData);
+    if (pathData.isEmpty()) {
+      return false;
+    }
+    auto svgPath = total.isIdentity() ? PathDataToSVGString(pathData)
+                                      : TransformPathDataToSVG(pathData, total);
+    geos.push_back({type, element, svgPath, nullptr});
+  }
+  if (geos.empty() || (fill == nullptr && stroke == nullptr)) {
+    return false;
+  }
+  renderSVG(out, geos, fill, stroke, alpha, BlendMode::Normal, nullptr, MergePathMode::Append);
+  return true;
+}
+
 void HTMLWriter::writeLayer(HTMLBuilder& out, const Layer* layer, float parentAlpha,
                             bool distributeAlpha, bool isFlexItem, LayoutMode parentLayout) {
   RecursionGuard guard(_ctx);
@@ -3216,6 +3316,10 @@ void HTMLWriter::writeLayer(HTMLBuilder& out, const Layer* layer, float parentAl
       out.addAttr("id", layer->id);
     }
     out.closeTagSelfClosing();
+    return;
+  }
+
+  if (!isFlexItem && !distributeAlpha && writeCollapsedInlineSvg(out, layer)) {
     return;
   }
 

@@ -1021,6 +1021,13 @@ class HTMLWriter {
   // mirror-tile emission path can replay the same inner DOM inside each of the 9 mirrored tiles.
   // Reads `childLayerOffsetX/Y` from the HTMLWriterContext; callers must set these before
   // invoking (writeLayer sets them from the Repeater offset state for each child iteration).
+  // Collapses an anonymous, transparent, absolutely-positioned wrapper chain around a single
+  // vector paint into one <svg>. Snapshot + import produce exactly such chains around a resolved
+  // inline <svg> (position/alpha boxes plus the viewBox scale+translate layer), and the
+  // `resolvedFrom` marker does not survive a PAGX file round trip, so detection is structural.
+  // Without the collapse each HTML round trip adds three wrapper Layers per generation.
+  // Returns false for anything more specific, leaving the generic layer writer in charge.
+  bool writeCollapsedInlineSvg(HTMLBuilder& out, const Layer* layer);
   void writeLayerInner(HTMLBuilder& out, const Layer* layer, float contentAlpha,
                        bool childDistribute, bool isFlexContainer);
   // `containerPadding` is the padding of the nearest layout container (Layer / Group) supplying
