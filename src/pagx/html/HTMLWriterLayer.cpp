@@ -1204,14 +1204,19 @@ void HTMLWriter::renderTextBoxWithSpans(HTMLBuilder& out, const TextBox* tb) {
     style += ";padding:" + PaddingToCSS(tb->padding);
     style += ";box-sizing:border-box";
   }
+  const bool needsInnerWrap = tb->paragraphAlign != ParagraphAlign::Near;
+  std::string textStyle = needsInnerWrap ? "position:relative" : std::string();
   if (tb->textAlign == TextAlign::Center) {
-    style += ";text-align:center";
+    if (!textStyle.empty()) textStyle += ';';
+    textStyle += "text-align:center";
   } else if (tb->textAlign == TextAlign::End) {
-    style += ";text-align:end";
+    if (!textStyle.empty()) textStyle += ';';
+    textStyle += "text-align:end";
   } else if (tb->textAlign == TextAlign::Justify) {
     // text-align-last:left aligns the final paragraph line (after the last <br> or at end
     // of content) to the start, matching tgfx where the last line is not justified.
-    style += ";text-align:justify;text-align-last:left";
+    if (!textStyle.empty()) textStyle += ';';
+    textStyle += "text-align:justify;text-align-last:left";
   }
   // Anchor mode: TextBox authored with width="0" / height="0" (explicit zero, not NaN)
   // uses the TextBox's origin as a single anchor point and relies on textAlign /
@@ -1242,7 +1247,10 @@ void HTMLWriter::renderTextBoxWithSpans(HTMLBuilder& out, const TextBox* tb) {
     anchorTransform = "translate(" + tx + "," + ty + ")";
   }
   appendTextBoxContainerStyle(style, tb, anchorTransform);
-  if (tb->paragraphAlign != ParagraphAlign::Near) {
+  if (needsInnerWrap) {
+    if (tb->padding.isZero()) {
+      style += ";box-sizing:border-box";
+    }
     style += ";display:flex;flex-direction:column";
     if (tb->paragraphAlign == ParagraphAlign::Middle) {
       style += ";justify-content:center";
@@ -1265,9 +1273,11 @@ void HTMLWriter::renderTextBoxWithSpans(HTMLBuilder& out, const TextBox* tb) {
   // <span> tags; `pre-wrap` on the container would render those as leading blank
   // lines. TAB handling is applied per-span instead (see spanStyle below).
   if (tb->wordWrap && layoutW && tbW > 0) {
-    style += ";word-wrap:break-word";
+    if (!textStyle.empty()) textStyle += ';';
+    textStyle += "word-wrap:break-word";
   } else if (tb->writingMode != WritingMode::Vertical) {
-    style += ";white-space:nowrap";
+    if (!textStyle.empty()) textStyle += ';';
+    textStyle += "white-space:nowrap";
   }
   // Defer the Overflow::Hidden emit until after tbSpans is collected: when the
   // TextBox has a known height and line-height we can translate tgfx's whole-line
@@ -1310,7 +1320,8 @@ void HTMLWriter::renderTextBoxWithSpans(HTMLBuilder& out, const TextBox* tb) {
     if (lineH > 0) {
       // The block below carries its own line-height (PAGX's rounded advance, or this authored value),
       // so the container must not compete with it.
-      style += ";line-height:" + CssFloatToString(lineH) + "px";
+      if (!textStyle.empty()) textStyle += ';';
+      textStyle += "line-height:" + CssFloatToString(lineH) + "px";
     }
     // Translate PAGX Overflow::Hidden with a simple pixel clip. tgfx's TextLayout drops
     // any line whose bottom extends past the box. A max-height based on tgfx's line count
@@ -1334,6 +1345,9 @@ void HTMLWriter::renderTextBoxWithSpans(HTMLBuilder& out, const TextBox* tb) {
         style += ";direction:rtl";
       }
     }
+    if (!needsInnerWrap && !textStyle.empty()) {
+      style += ";" + textStyle;
+    }
     out.openTag("div");
     {
       auto animId = _ctx->claimAnimatedDomId({tb});
@@ -1348,9 +1362,14 @@ void HTMLWriter::renderTextBoxWithSpans(HTMLBuilder& out, const TextBox* tb) {
     }
     out.addAttr("style", style);
     out.closeTagStart();
-    bool needsInnerWrap = tb->paragraphAlign != ParagraphAlign::Near;
     if (needsInnerWrap) {
       out.openTag("div");
+      out.addAttr("style", "position:relative;flex-shrink:0");
+      out.closeTagStart();
+      out.openTag("div");
+      if (!textStyle.empty()) {
+        out.addAttr("style", textStyle);
+      }
       out.closeTagStart();
     }
     // Track the previous span's trailing newline count and font-size so we can wrap
@@ -1484,6 +1503,7 @@ void HTMLWriter::renderTextBoxWithSpans(HTMLBuilder& out, const TextBox* tb) {
     }
     if (needsInnerWrap) {
       out.closeTag();
+      out.closeTag();
     }
     out.closeTag();
   }
@@ -1507,7 +1527,12 @@ void HTMLWriter::renderTextBoxAsRichText(HTMLBuilder& out, const TextBox* tb,
     style += ";padding:" + PaddingToCSS(tb->padding);
     style += ";box-sizing:border-box";
   }
-  if (tb->paragraphAlign != ParagraphAlign::Near) {
+  const bool needsInnerWrap = tb->paragraphAlign != ParagraphAlign::Near;
+  std::string textStyle = needsInnerWrap ? "position:relative" : std::string();
+  if (needsInnerWrap) {
+    if (tb->padding.isZero()) {
+      style += ";box-sizing:border-box";
+    }
     style += ";display:flex;flex-direction:column";
     if (tb->paragraphAlign == ParagraphAlign::Middle) {
       style += ";justify-content:center";
@@ -1516,14 +1541,18 @@ void HTMLWriter::renderTextBoxAsRichText(HTMLBuilder& out, const TextBox* tb,
     }
   }
   if (tb->textAlign == TextAlign::Center) {
-    style += ";text-align:center";
+    if (!textStyle.empty()) textStyle += ';';
+    textStyle += "text-align:center";
   } else if (tb->textAlign == TextAlign::End) {
-    style += ";text-align:end";
+    if (!textStyle.empty()) textStyle += ';';
+    textStyle += "text-align:end";
   } else if (tb->textAlign == TextAlign::Justify) {
-    style += ";text-align:justify;text-align-last:left";
+    if (!textStyle.empty()) textStyle += ';';
+    textStyle += "text-align:justify;text-align-last:left";
   }
   if (tb->wordWrap) {
-    style += ";word-wrap:break-word";
+    if (!textStyle.empty()) textStyle += ';';
+    textStyle += "word-wrap:break-word";
   }
   // Defer Overflow::Hidden until after line-height is known so we can apply
   // `-webkit-line-clamp` (matching tgfx's whole-line drop) whenever eligible.
@@ -1532,10 +1561,14 @@ void HTMLWriter::renderTextBoxAsRichText(HTMLBuilder& out, const TextBox* tb,
   // along with Text::fontLineHeight().
   float rtLineH = tb->lineHeight > 0 ? tb->lineHeight : 0.0f;
   if (rtLineH > 0) {
-    style += ";line-height:" + CssFloatToString(rtLineH) + "px";
+    if (!textStyle.empty()) textStyle += ';';
+    textStyle += "line-height:" + CssFloatToString(rtLineH) + "px";
   }
   if (tb->overflow == Overflow::Hidden) {
     style += ";overflow:hidden";
+  }
+  if (!needsInnerWrap && !textStyle.empty()) {
+    style += ";" + textStyle;
   }
   out.openTag("div");
   {
@@ -1551,9 +1584,14 @@ void HTMLWriter::renderTextBoxAsRichText(HTMLBuilder& out, const TextBox* tb,
   }
   out.addAttr("style", style);
   out.closeTagStart();
-  bool needsInnerWrap = tb->paragraphAlign != ParagraphAlign::Near;
   if (needsInnerWrap) {
     out.openTag("div");
+    out.addAttr("style", "position:relative;flex-shrink:0");
+    out.closeTagStart();
+    out.openTag("div");
+    if (!textStyle.empty()) {
+      out.addAttr("style", textStyle);
+    }
     out.closeTagStart();
   }
   // Same between-span <br> handling as the tbSpans branch above: empty-line <br>s
@@ -1620,6 +1658,7 @@ void HTMLWriter::renderTextBoxAsRichText(HTMLBuilder& out, const TextBox* tb,
     }
   }
   if (needsInnerWrap) {
+    out.closeTag();
     out.closeTag();
   }
   out.closeTag();
