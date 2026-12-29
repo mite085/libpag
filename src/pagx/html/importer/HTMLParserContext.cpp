@@ -35,6 +35,7 @@
 #include "pagx/nodes/StateMachine.h"
 #include "pagx/nodes/StateRegion.h"
 #include "pagx/nodes/Text.h"
+#include "pagx/nodes/TextBox.h"
 #include "pagx/runtime/Matrix3DDecompose.h"
 #include "pagx/utils/StringParser.h"
 #include "pagx/xml/XMLDOM.h"
@@ -1179,6 +1180,84 @@ static bool BoxHasNonTextVisuals(const HTMLBoxAttributes& box) {
   return !box.mixBlendMode.empty() && box.mixBlendMode != "normal";
 }
 
+static bool IsLayerTextHostShell(const Layer* layer) {
+  return layer != nullptr && layer->styles.empty() && layer->filters.empty() &&
+         layer->composition == nullptr && layer->compositionFilePath.empty() &&
+         layer->externalDoc == nullptr && layer->timelines.empty() && layer->name.empty() &&
+         layer->id.empty() && layer->mask == nullptr && !layer->hasScrollRect &&
+         !layer->clipToBounds && layer->alpha == 1.0f && layer->blendMode == BlendMode::Normal;
+}
+
+// The HTML exporter encodes a centered single-run Text as an anchor span shifted by
+// `translateX(-50%)`. html-snapshot materializes that shift as a pure-translation wrapper layer
+// around an intrinsic-center text layer; fold the pair back into the host as a bare centered Text
+// so re-export reproduces the anchor span instead of accumulating wrapper layers.
+static bool TryFoldAnchoredTextHost(Layer* host) {
+  if (host == nullptr || !host->contents.empty() || host->children.size() != 1 ||
+      !host->styles.empty() || !host->filters.empty() || host->mask != nullptr ||
+      host->hasScrollRect || host->clipToBounds || std::isnan(host->width)) {
+    return false;
+  }
+  Layer* anchor = host->children.front();
+  if (anchor == nullptr || !anchor->contents.empty() || !IsLayerTextHostShell(anchor) ||
+      anchor->children.size() != 1 || std::isnan(anchor->width) || !anchor->matrix3D.isIdentity() ||
+      std::fabs(anchor->matrix.a - 1.0f) > 1e-4f || std::fabs(anchor->matrix.b) > 1e-4f ||
+      std::fabs(anchor->matrix.c) > 1e-4f || std::fabs(anchor->matrix.d - 1.0f) > 1e-4f) {
+    return false;
+  }
+  Layer* textHost = anchor->children.front();
+  if (textHost == nullptr || !IsLayerTextHostShell(textHost) || !textHost->children.empty() ||
+      !textHost->matrix.isIdentity() || !textHost->matrix3D.isIdentity() ||
+      textHost->contents.size() != 1 || textHost->contents[0] == nullptr ||
+      textHost->contents[0]->nodeType() != NodeType::TextBox || std::isnan(textHost->centerX) ||
+      std::fabs(textHost->centerX) > 1e-4f || !std::isnan(textHost->left) ||
+      !std::isnan(textHost->right)) {
+    return false;
+  }
+  const float anchorLeft = std::isnan(anchor->left) ? 0.0f : anchor->left;
+  const float visualCenter = anchorLeft + anchor->matrix.tx + anchor->width * 0.5f;
+  if (std::fabs(visualCenter - host->width * 0.5f) > 0.5f) {
+    return false;
+  }
+  const float anchorTop = std::isnan(anchor->top) ? 0.0f : anchor->top;
+  const float textTop = std::isnan(textHost->top) ? 0.0f : textHost->top;
+  if (std::fabs(anchorTop + anchor->matrix.ty + textTop) > 0.5f) {
+    return false;
+  }
+  auto* textBox = static_cast<TextBox*>(textHost->contents[0]);
+  if (textBox->textAlign != TextAlign::Center || textBox->paragraphAlign != ParagraphAlign::Near ||
+      textBox->writingMode != WritingMode::Horizontal || textBox->wordWrap ||
+      textBox->lineHeight > 0.0f || textBox->overflow != Overflow::Visible ||
+      !textBox->padding.isZero()) {
+    return false;
+  }
+  Text* text = nullptr;
+  for (auto* child : textBox->elements) {
+    if (child == nullptr) {
+      return false;
+    }
+    if (child->nodeType() == NodeType::Text) {
+      if (text != nullptr) {
+        return false;
+      }
+      text = static_cast<Text*>(child);
+    } else if (child->nodeType() != NodeType::Fill && child->nodeType() != NodeType::Stroke) {
+      return false;
+    }
+  }
+  if (text == nullptr || text->text.empty() || text->text.find('\n') != std::string::npos) {
+    return false;
+  }
+  host->contents = textBox->elements;
+  textBox->elements.clear();
+  text->textAnchor = TextAnchor::Center;
+  text->left = NAN;
+  text->right = NAN;
+  text->centerX = 0.0f;
+  host->children.clear();
+  return true;
+}
+
 Layer* HTMLParserContext::convertContainer(const std::shared_ptr<DOMNode>& element,
                                            const HTMLBoxAttributes& box,
                                            const HTMLInheritedStyle& inherited, int depth) {
@@ -1261,6 +1340,9 @@ Layer* HTMLParserContext::convertContainer(const std::shared_ptr<DOMNode>& eleme
       }
     }
     child = child->getNextSibling();
+  }
+  if (!box.displayFlex) {
+    TryFoldAnchoredTextHost(contentHost);
   }
   tryAbsorbMarkedTextWrapper(contentHost, box);
   // Rebuild any CSS mask / clip-path into a PAGX mask layer on the masked content layer. Runs
