@@ -816,12 +816,8 @@ bool CanAnimateTransformInPlace(const Layer* layer) {
       !std::isnan(layer->centerY)) {
     return false;
   }
-  if (!std::isnan(layer->left) && !pag::FloatNearlyZero(layer->left)) {
-    return false;
-  }
-  if (!std::isnan(layer->top) && !pag::FloatNearlyZero(layer->top)) {
-    return false;
-  }
+  // A leading left/top slot composes outside the local translate, so an x/y channel on the layer
+  // stacks on the layout offset exactly like a CSS translate keyframe on the positioned element.
   return true;
 }
 
@@ -1167,10 +1163,25 @@ int RouteTransformStops(const std::vector<std::pair<Frame, Matrix3D>>& stops, bo
   const bool hasStaticPose = !layer.matrix.isIdentity() || !layer.matrix3D.isIdentity();
   const bool staticPoseIs3D = !layer.matrix3D.isIdentity();
   if (allPureTranslate && !hasStaticPose) {
+    bool anyX = false;
+    bool anyY = false;
     for (const auto& stop : stops) {
       const Matrix affine = ToAffine2D(stop.second);
+      if (!pag::FloatNearlyZero(affine.tx)) {
+        anyX = true;
+      }
+      if (!pag::FloatNearlyZero(affine.ty)) {
+        anyY = true;
+      }
       xKeys->push_back({stop.first, affine.tx, interp, {}, {}});
       yKeys->push_back({stop.first, affine.ty, interp, {}, {}});
+    }
+    // A translate axis pinned at zero contributes nothing; dropping it keeps the channel set equal
+    // to the authored single-axis animation instead of minting a redundant constant track.
+    if (!anyY && anyX) {
+      yKeys->clear();
+    } else if (!anyX && anyY) {
+      xKeys->clear();
     }
     return 0;
   }
@@ -1728,6 +1739,25 @@ bool HTMLAnimationBuilder::buildForElement(
   TrimStaticBoundaryKeyframes(matrix3DKeys);
   TrimStaticBoundaryKeyframes(brightnessAlphaKeys);
   TrimStaticBoundaryKeyframes(colorKeys);
+
+  // A matrix / matrix3D channel owns the complete layer transform, so the exported tag carries no
+  // layout offset and the keyframes hold the absolute translation. Restore that translation as
+  // the layer's authored base position when the element has no own layout slot, so the static
+  // PAGX pose matches the element's rest pose instead of collapsing to the origin.
+  bool hasBasePosition = !std::isnan(layer->right) || !std::isnan(layer->bottom) ||
+                         !std::isnan(layer->centerX) || !std::isnan(layer->centerY);
+  bool zeroLayoutSlot = (std::isnan(layer->left) || pag::FloatNearlyZero(layer->left)) &&
+                        (std::isnan(layer->top) || pag::FloatNearlyZero(layer->top));
+  if (!hasBasePosition && zeroLayoutSlot && pag::FloatNearlyZero(layer->x) &&
+      pag::FloatNearlyZero(layer->y)) {
+    if (!matrix3DKeys.empty()) {
+      layer->x = matrix3DKeys.front().value.values[12];
+      layer->y = matrix3DKeys.front().value.values[13];
+    } else if (!matrixKeys.empty()) {
+      layer->x = matrixKeys.front().value.tx;
+      layer->y = matrixKeys.front().value.ty;
+    }
+  }
 
   // Ensure the target layer has an id (mint one when the author supplied none).
   if (layer->id.empty()) {

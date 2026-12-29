@@ -3168,8 +3168,7 @@ static bool IsScaleTranslateMatrix(const Matrix& matrix) {
 }
 
 bool HTMLWriter::writeCollapsedInlineSvg(HTMLBuilder& out, const Layer* layer) {
-  if (_ctx->animationsActive || !_ctx->fadeVars.empty() ||
-      _ctx->bakedTextureLayers.count(layer) > 0) {
+  if (_ctx->bakedTextureLayers.count(layer) > 0) {
     return false;
   }
   Matrix total = Matrix::Identity();
@@ -3182,9 +3181,10 @@ bool HTMLWriter::writeCollapsedInlineSvg(HTMLBuilder& out, const Layer* layer) {
         !current->compositionFilePath.empty() || current->externalDoc != nullptr ||
         !current->timelines.empty() || !current->styles.empty() || !current->filters.empty() ||
         !current->customData.empty() || !current->vmContext.empty() ||
-        current->layout != LayoutMode::None || !current->padding.isZero() ||
-        current->flex != 0.0f || current->hasScrollRect || current->clipToBounds ||
-        current->preserve3D || !current->matrix3D.isIdentity() ||
+        _ctx->animation.elementIds.count(current) > 0 ||
+        _ctx->animation.visibleLayers.count(current) > 0 || current->layout != LayoutMode::None ||
+        !current->padding.isZero() || current->flex != 0.0f || current->hasScrollRect ||
+        current->clipToBounds || current->preserve3D || !current->matrix3D.isIdentity() ||
         HasLayerTransformComponents(current) || current->blendMode != BlendMode::Normal ||
         !current->groupOpacity || !current->antiAlias || current->z != 0.0f ||
         !FloatNearlyZero(current->anchor.x) || !FloatNearlyZero(current->anchor.y) ||
@@ -3236,6 +3236,9 @@ bool HTMLWriter::writeCollapsedInlineSvg(HTMLBuilder& out, const Layer* layer) {
     if (type != NodeType::Path && type != NodeType::Rectangle && type != NodeType::Ellipse) {
       return false;
     }
+    if (_ctx->animation.elementIds.count(element) > 0) {
+      return false;
+    }
     auto* layoutNode = LayoutNode::AsLayoutNode(element);
     if (layoutNode != nullptr &&
         (layoutNode->hasConstraints() || !std::isnan(layoutNode->percentWidth) ||
@@ -3275,6 +3278,14 @@ bool HTMLWriter::writeCollapsedInlineSvg(HTMLBuilder& out, const Layer* layer) {
     geos.push_back({type, element, svgPath, nullptr});
   }
   if (geos.empty() || (fill == nullptr && stroke == nullptr)) {
+    return false;
+  }
+  if ((fill != nullptr &&
+       (_ctx->animation.elementIds.count(fill) > 0 ||
+        (fill->color != nullptr && _ctx->animation.elementIds.count(fill->color) > 0))) ||
+      (stroke != nullptr &&
+       (_ctx->animation.elementIds.count(stroke) > 0 ||
+        (stroke->color != nullptr && _ctx->animation.elementIds.count(stroke->color) > 0)))) {
     return false;
   }
   renderSVG(out, geos, fill, stroke, alpha, BlendMode::Normal, nullptr, MergePathMode::Append);
