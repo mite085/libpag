@@ -1434,6 +1434,14 @@ bool CanAbsorbFillingChild(const Layer* parent, const Layer* child,
   if (!child->children.empty()) {
     return false;  // only leaf payload wrappers; child layers would need layout re-parenting
   }
+  if (!parent->matrix.isIdentity() || !parent->matrix3D.isIdentity()) {
+    for (const auto* element : child->contents) {
+      if (element != nullptr &&
+          (element->nodeType() == NodeType::Text || element->nodeType() == NodeType::TextBox)) {
+        return false;  // keep the text host boundary under a transformed parent for export parity
+      }
+    }
+  }
   if (parent->composition != nullptr || !parent->compositionFilePath.empty() ||
       parent->externalDoc != nullptr) {
     return false;  // a composition-backed layer renders its comp, not its own contents/children

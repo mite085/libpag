@@ -109,8 +109,7 @@ class HTMLParserContext {
                             const HTMLInheritedStyle& inherited);
   bool resolveVerticalTextLeaf(const std::shared_ptr<DOMNode>& element,
                                const HTMLInheritedStyle& inherited, int depth,
-                               std::shared_ptr<DOMNode>& leafOut,
-                               HTMLInheritedStyle& leafStyleOut);
+                               std::shared_ptr<DOMNode>& leafOut, HTMLInheritedStyle& leafStyleOut);
   Layer* convertVerticalTextWrapper(const std::shared_ptr<DOMNode>& element,
                                     const HTMLBoxAttributes& box,
                                     const HTMLInheritedStyle& inherited);

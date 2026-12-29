@@ -1179,7 +1179,6 @@ static bool BoxHasNonTextVisuals(const HTMLBoxAttributes& box) {
   return !box.mixBlendMode.empty() && box.mixBlendMode != "normal";
 }
 
-
 Layer* HTMLParserContext::convertContainer(const std::shared_ptr<DOMNode>& element,
                                            const HTMLBoxAttributes& box,
                                            const HTMLInheritedStyle& inherited, int depth) {
@@ -1331,7 +1330,6 @@ static std::shared_ptr<DOMNode> FindSingleTextLeafChild(const std::shared_ptr<DO
   return onlyChild;
 }
 
-
 bool HTMLParserContext::canCollapseTextWrapper(const std::shared_ptr<DOMNode>& element,
                                                const HTMLBoxAttributes& box) {
   bool hasFixedBox = (!std::isnan(box.widthPx) || !std::isnan(box.widthPct)) &&
@@ -1343,15 +1341,8 @@ bool HTMLParserContext::canCollapseTextWrapper(const std::shared_ptr<DOMNode>& e
   if (onlyChild == nullptr) {
     return false;
   }
-  const std::string* childStyleAttr = onlyChild->findAttribute("style");
-  if (childStyleAttr != nullptr) {
-    std::unordered_map<std::string, std::string> childInlineStyle;
-    ParseStyleString(*childStyleAttr, childInlineStyle);
-    std::string textAlign = LookupLowerTrimmed(childInlineStyle, "text-align");
-    if (!textAlign.empty() && textAlign != "left" && textAlign != "start") {
-      return false;
-    }
-  }
+  // Centered/end-aligned children are valid too: the wrapper keeps the fixed host box while the
+  // leaf's text-align is carried into the collapsed TextBox, so alignment is preserved.
   if (onlyChild->findAttribute("id") != nullptr || onlyChild->findAttribute("name") != nullptr ||
       onlyChild->findAttribute("data-pagx-text") != nullptr ||
       onlyChild->findAttribute("data-pagx-text-part") != nullptr) {
@@ -1390,7 +1381,12 @@ Layer* HTMLParserContext::convertTextWrapper(const std::shared_ptr<DOMNode>& ele
     centerIntrinsic = mode == "center";
   }
   HTMLBoxAttributes childBox = _styleCascade->computeBoxAttributes(onlyChild);
-  if (!std::isnan(childBox.heightPx) && std::isnan(childBox.heightPct) &&
+  HTMLInheritedStyle childInherited = _styleCascade->resolveInheritedStyle(onlyChild, inherited);
+  std::string childAlign = ToLower(Trim(childInherited.textAlign));
+  bool childCentered = !childAlign.empty() && childAlign != "left" && childAlign != "start";
+  // Keep a centered wrapper's host height: syncing to the leaf line box would let the optimizer
+  // absorb the wrapper into a same-sized transformed parent and break the next export.
+  if (!childCentered && !std::isnan(childBox.heightPx) && std::isnan(childBox.heightPct) &&
       !std::isnan(wrapperBox.heightPx) &&
       std::fabs(childBox.heightPx - wrapperBox.heightPx) <= 1.5f) {
     // html-snapshot measures the leaf's wrapper box and its inner line box separately; the 1px
@@ -1398,9 +1394,8 @@ Layer* HTMLParserContext::convertTextWrapper(const std::shared_ptr<DOMNode>& ele
     // layer back into its parent on the next import.
     wrapperBox.heightPx = childBox.heightPx;
   }
-  HTMLInheritedStyle childInherited = _styleCascade->resolveInheritedStyle(onlyChild, inherited);
-  auto* layer = _textFragmentBuilder->convertTextLeaf(element, wrapperBox, childInherited, true,
-                                                      onlyChild);
+  auto* layer =
+      _textFragmentBuilder->convertTextLeaf(element, wrapperBox, childInherited, true, onlyChild);
   if (centerIntrinsic && layer != nullptr) {
     layer->left = NAN;
     layer->right = NAN;
@@ -1470,7 +1465,8 @@ Layer* HTMLParserContext::convertVerticalTextWrapper(const std::shared_ptr<DOMNo
 bool HTMLParserContext::tryAbsorbMarkedTextWrapper(Layer* host, const HTMLBoxAttributes& box) {
   if (host == nullptr || host->children.size() != 1 || !host->contents.empty() ||
       BoxHasNonTextVisuals(box) || box.camera.Has() || host->mask != nullptr ||
-      host->hasScrollRect || host->clipToBounds) {
+      host->hasScrollRect || host->clipToBounds || !host->matrix.isIdentity() ||
+      !host->matrix3D.isIdentity()) {
     return false;
   }
   Layer* child = host->children.front();
@@ -1479,9 +1475,8 @@ bool HTMLParserContext::tryAbsorbMarkedTextWrapper(Layer* host, const HTMLBoxAtt
       child->hasScrollRect || child->clipToBounds || !child->styles.empty() ||
       !child->filters.empty() || child->composition != nullptr ||
       !child->compositionFilePath.empty() || child->externalDoc != nullptr ||
-      !child->timelines.empty() || child->alpha != 1.0f ||
-      child->blendMode != BlendMode::Normal || !child->matrix.isIdentity() ||
-      !child->matrix3D.isIdentity()) {
+      !child->timelines.empty() || child->alpha != 1.0f || child->blendMode != BlendMode::Normal ||
+      !child->matrix.isIdentity() || !child->matrix3D.isIdentity()) {
     return false;
   }
   if ((!std::isnan(child->x) && std::fabs(child->x) > 1e-4f) ||
