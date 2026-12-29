@@ -3271,6 +3271,83 @@ bool HTMLWriter::writeCollapsedInlineSvg(HTMLBuilder& out, const Layer* layer) {
   return true;
 }
 
+bool HTMLWriter::writeMergedBackgroundLayer(HTMLBuilder& out, const Layer* layer,
+                                            LayoutMode parentLayout) {
+  if (_ctx->animationsActive || !_ctx->fadeVars.empty() ||
+      _ctx->bakedTextureLayers.count(layer) > 0) {
+    return false;
+  }
+  if (!layer->visible || layer->alpha != 1.0f || layer->blendMode != BlendMode::Normal ||
+      !layer->groupOpacity || !layer->antiAlias || layer->preserve3D || layer->z != 0.0f ||
+      !layer->id.empty() || !layer->name.empty() || !layer->customData.empty() ||
+      !layer->vmContext.empty() || layer->mask != nullptr || layer->composition != nullptr ||
+      !layer->compositionFilePath.empty() || layer->externalDoc != nullptr ||
+      !layer->timelines.empty() || !layer->styles.empty() || !layer->filters.empty() ||
+      layer->layout != LayoutMode::None || !layer->padding.isZero() || layer->flex != 0.0f ||
+      layer->hasScrollRect || layer->clipToBounds || !layer->matrix.isIdentity() ||
+      !layer->matrix3D.isIdentity() || HasLayerTransformComponents(layer) ||
+      !FloatNearlyZero(layer->anchor.x) || !FloatNearlyZero(layer->anchor.y) ||
+      !layer->children.empty() || layer->contents.size() != 2 || std::isnan(layer->width) ||
+      std::isnan(layer->height) || layer->width <= 0.0f || layer->height <= 0.0f) {
+    return false;
+  }
+  auto* geometry = layer->contents[0];
+  auto geometryType = geometry->nodeType();
+  if (geometryType != NodeType::Rectangle && geometryType != NodeType::Ellipse) {
+    return false;
+  }
+  auto* layoutNode = LayoutNode::AsLayoutNode(geometry);
+  if (layoutNode == nullptr || layoutNode->percentWidth != 100.0f ||
+      layoutNode->percentHeight != 100.0f || !std::isnan(layoutNode->left) ||
+      !std::isnan(layoutNode->right) || !std::isnan(layoutNode->top) ||
+      !std::isnan(layoutNode->bottom) || !std::isnan(layoutNode->centerX) ||
+      !std::isnan(layoutNode->centerY)) {
+    return false;
+  }
+  const Point* geometryPosition = nullptr;
+  if (geometryType == NodeType::Rectangle) {
+    geometryPosition = &static_cast<const Rectangle*>(geometry)->position;
+  } else {
+    geometryPosition = &static_cast<const Ellipse*>(geometry)->position;
+  }
+  if (!std::isnan(geometryPosition->x) || !std::isnan(geometryPosition->y)) {
+    return false;
+  }
+  auto* fillElement = layer->contents[1];
+  if (fillElement->nodeType() != NodeType::Fill) {
+    return false;
+  }
+  auto* fill = static_cast<const Fill*>(fillElement);
+  if (fill->placement != LayerPlacement::Background || fill->blendMode != BlendMode::Normal ||
+      fill->color == nullptr || fill->color->nodeType() != NodeType::SolidColor) {
+    return false;
+  }
+  auto* solid = static_cast<const SolidColor*>(fill->color);
+
+  auto layoutStyle = buildLayerLayoutStyle(layer, nullptr, false, parentLayout);
+  std::string style = layoutStyle.style;
+  if (geometryType == NodeType::Ellipse) {
+    style += ";border-radius:50%";
+  } else {
+    float roundness = static_cast<const Rectangle*>(geometry)->roundness;
+    roundness = std::min(roundness, std::min(layer->width / 2, layer->height / 2));
+    if (roundness > 0.0f) {
+      style += ";border-radius:" + CssFloatToString(roundness) + "px";
+    }
+  }
+  float ca = 1.0f;
+  std::string css = colorToCSS(fill->color, &ca, 0, 0, layer->width, layer->height);
+  if (ca * fill->alpha < 1.0f) {
+    style += ";background-color:" + ColorToRGBA(solid->color, fill->alpha);
+  } else {
+    style += ";background-color:" + css;
+  }
+  out.openTag("div");
+  out.addAttr("style", style);
+  out.closeTagSelfClosing();
+  return true;
+}
+
 void HTMLWriter::writeLayer(HTMLBuilder& out, const Layer* layer, float parentAlpha,
                             bool distributeAlpha, bool isFlexItem, LayoutMode parentLayout) {
   RecursionGuard guard(_ctx);
@@ -3319,7 +3396,9 @@ void HTMLWriter::writeLayer(HTMLBuilder& out, const Layer* layer, float parentAl
     return;
   }
 
-  if (!isFlexItem && !distributeAlpha && writeCollapsedInlineSvg(out, layer)) {
+  if (!isFlexItem && !distributeAlpha &&
+      (writeCollapsedInlineSvg(out, layer) ||
+       writeMergedBackgroundLayer(out, layer, parentLayout))) {
     return;
   }
 

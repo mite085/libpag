@@ -1028,6 +1028,11 @@ class HTMLWriter {
   // Without the collapse each HTML round trip adds three wrapper Layers per generation.
   // Returns false for anything more specific, leaving the generic layer writer in charge.
   bool writeCollapsedInlineSvg(HTMLBuilder& out, const Layer* layer);
+  // Snapshot splits a layer's own background geometry into a positioned child div, which HTML
+  // import turns into an anonymous child Layer whose only content is a 100%-sized solid shape.
+  // Emitting that as "layer div + inner background div" would add a wrapper layer per round trip,
+  // so fold the paint into the layer's own div when the shape fills the box exactly.
+  bool writeMergedBackgroundLayer(HTMLBuilder& out, const Layer* layer, LayoutMode parentLayout);
   void writeLayerInner(HTMLBuilder& out, const Layer* layer, float contentAlpha,
                        bool childDistribute, bool isFlexContainer);
   // `containerPadding` is the padding of the nearest layout container (Layer / Group) supplying
