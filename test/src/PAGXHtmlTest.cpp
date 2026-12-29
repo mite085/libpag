@@ -1083,7 +1083,8 @@ CLI_TEST(PAGXHtmlTest, ReversedDashedEllipseFollowsTheNativeContourOrder) {
   EXPECT_NEAR(path.points()[2].y, 83.4315f, 0.01f);
 }
 
-// A stroke without a dash pattern has no arc-length consumer, so the semantic element is kept.
+// A stroke without a dash pattern has no arc-length consumer, so the semantic element is kept as a
+// CSS ellipse (rounded box plus an equal inset/outset spread for the centered stroke).
 CLI_TEST(PAGXHtmlTest, PlainStrokedEllipseKeepsTheEllipseElement) {
   auto html = LoadXMLAndConvert(R"(
     <pagx width="240" height="200">
@@ -1093,23 +1094,15 @@ CLI_TEST(PAGXHtmlTest, PlainStrokedEllipseKeepsTheEllipseElement) {
       </Layer>
     </pagx>)");
   ASSERT_FALSE(html.empty());
-  auto tag = FindTagContaining(html, "stroke-width");
+  auto tag = FindTagContaining(html, "border-radius:50%");
   ASSERT_FALSE(tag.empty());
-  EXPECT_NE(tag.find("<ellipse"), std::string::npos);
-  EXPECT_EQ(tag.find("<path"), std::string::npos);
+  EXPECT_NE(tag.find("box-shadow:inset 0 0 0 2px #000000,0 0 0 2px #000000"), std::string::npos);
+  EXPECT_NE(tag.find("width:80px"), std::string::npos);
+  EXPECT_NE(tag.find("height:60px"), std::string::npos);
+  EXPECT_NE(tag.find("left:80px"), std::string::npos);
+  EXPECT_NE(tag.find("top:70px"), std::string::npos);
   EXPECT_EQ(tag.find("stroke-dasharray"), std::string::npos);
-  auto cx = FindAttribute(tag, "cx");
-  auto cy = FindAttribute(tag, "cy");
-  auto rx = FindAttribute(tag, "rx");
-  auto ry = FindAttribute(tag, "ry");
-  ASSERT_FALSE(cx.empty());
-  ASSERT_FALSE(cy.empty());
-  ASSERT_FALSE(rx.empty());
-  ASSERT_FALSE(ry.empty());
-  EXPECT_NEAR(std::stof(cx), 120.0f, 0.01f);
-  EXPECT_NEAR(std::stof(cy), 100.0f, 0.01f);
-  EXPECT_NEAR(std::stof(rx), 40.0f, 0.01f);
-  EXPECT_NEAR(std::stof(ry), 30.0f, 0.01f);
+  EXPECT_EQ(html.find("stroke-width"), std::string::npos);
 }
 
 // A reversed rounded rectangle starts at the right edge's upper tangent and rounds the top-right
@@ -1496,12 +1489,11 @@ CLI_TEST(PAGXHtmlTest, GroupForegroundStrokeDoesNotReuseSiblingFill) {
 
   auto childPosition = html.find("id=\"child\"");
   ASSERT_NE(childPosition, std::string::npos);
-  auto foregroundStrokePosition = html.find("stroke=\"#000000\"", childPosition);
+  auto foregroundStrokePosition = html.find("box-shadow:inset 0 0 0 1px #000000", childPosition);
   ASSERT_NE(foregroundStrokePosition, std::string::npos);
-  auto foregroundStrokeTag = FindTagContaining(html, "stroke=\"#000000\"");
+  auto foregroundStrokeTag = FindTagContaining(html, "box-shadow:inset 0 0 0 1px #000000");
   ASSERT_FALSE(foregroundStrokeTag.empty());
-  EXPECT_NE(foregroundStrokeTag.find("fill=\"none\""), std::string::npos);
-  EXPECT_EQ(foregroundStrokeTag.find("fill=\"#FFFFFF\""), std::string::npos);
+  EXPECT_EQ(foregroundStrokeTag.find("background"), std::string::npos);
 }
 
 // =============================================================================
@@ -9119,10 +9111,11 @@ CLI_TEST(PAGXHtmlTest, AnimationSvgHostingAnimatedShapeDoesNotClip) {
   ASSERT_FALSE(colorSvg.empty());
   EXPECT_EQ(colorSvg.find("overflow:visible"), std::string::npos) << colorSvg;
 
-  // A stroke that nothing animates keeps the static clipping the exporter has always applied.
-  auto staticSvg = EnclosingSvgTag(html, "stroke=\"#F97316\"");
-  ASSERT_FALSE(staticSvg.empty());
-  EXPECT_EQ(staticSvg.find("overflow:visible"), std::string::npos) << staticSvg;
+  // A stroke that nothing animates keeps its geometry as a CSS rounded box with an equal
+  // inset/outset spread, so it no longer needs an SVG viewport at all.
+  EXPECT_NE(html.find("box-shadow:inset 0 0 0 2px #F97316,0 0 0 2px #F97316"), std::string::npos)
+      << html;
+  EXPECT_EQ(html.find("stroke=\"#F97316\""), std::string::npos) << html;
 
   // A fill-only shape paints inside its bbox, so its clip stays as it is.
   auto fillSvg = EnclosingSvgTag(html, "fill=\"#FDE68A\"");

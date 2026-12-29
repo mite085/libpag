@@ -49,14 +49,15 @@ class HTMLValueParser {
  public:
   /**
    * Container for a single resolved `box-shadow` / `drop-shadow` entry. `inset` distinguishes
-   * inner shadows. CSS `spread` is not carried here: the parser emits a diagnostic when a non-zero
-   * spread is present and drops the value, so HTML import keeps its zero-spread output until the
-   * mapping onto DropShadowStyle.spread / InnerShadowStyle.spread is added.
+   * inner shadows. CSS `spread` is carried so the layer builder can fold a zero-blur, zero-offset
+   * spread back into a native outside / center Stroke; other spread shadows keep the legacy
+   * diagnostic and are dropped.
    */
   struct ShadowSpec {
     float offsetX = 0;
     float offsetY = 0;
     float blur = 0;
+    float spread = 0;
     Color color = {};
     bool inset = false;
   };

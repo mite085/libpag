@@ -643,6 +643,7 @@ void HTMLWriter::writeElements(HTMLBuilder& out, const std::vector<Element*>& el
               PathData rounded = PathDataFromSVGString("");
               ApplyRoundCorner(pathData, roundCornerRadius, rounded);
               g.modifiedPathData = PathDataToSVGString(rounded);
+              g.identityGroupGeometry = false;
             }
           }
         }
@@ -880,7 +881,7 @@ void HTMLWriter::flattenGroup(HTMLBuilder& out, const Group* group, float alpha,
           // has to reapply the same transform: the tag has no `transform` of its own left.
           _ctx->animation.bakedShapeMatrices[ge] = gm;
         }
-        GeoInfo info = {gt, ge, svgPath, groupPadding};
+        GeoInfo info = {gt, ge, svgPath, groupPadding, gm.isIdentity()};
         state.geos.push_back(info);
         groupGeos.push_back(info);
       }
@@ -1003,6 +1004,7 @@ void HTMLWriter::flattenGroup(HTMLBuilder& out, const Group* group, float alpha,
         Matrix combined = gm.isIdentity() ? cm : (gm * cm);
         for (const auto& orig : originalGeos) {
           GeoInfo copy = orig;
+          copy.identityGroupGeometry = false;
           PathData pathData = PathDataFromSVGString("");
           if (orig.type == NodeType::Rectangle || orig.type == NodeType::Ellipse ||
               orig.type == NodeType::Path || orig.type == NodeType::Polystar) {
@@ -1078,6 +1080,7 @@ void HTMLWriter::flattenGroup(HTMLBuilder& out, const Group* group, float alpha,
             std::string svgPath = gm.isIdentity() ? PathDataToSVGString(rounded)
                                                   : TransformPathDataToSVG(rounded, gm);
             g.modifiedPathData = svgPath;
+            g.identityGroupGeometry = false;
           }
         }
         // `geos` mirrors groupGeos — keep them in sync so the later paintGeos sees
@@ -1085,6 +1088,7 @@ void HTMLWriter::flattenGroup(HTMLBuilder& out, const Group* group, float alpha,
         size_t headSize = state.geos.size() - groupGeos.size();
         for (size_t i = 0; i < groupGeos.size(); i++) {
           state.geos[headSize + i].modifiedPathData = groupGeos[i].modifiedPathData;
+          state.geos[headSize + i].identityGroupGeometry = false;
         }
       }
     } else if (gt == NodeType::MergePath) {

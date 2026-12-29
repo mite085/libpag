@@ -877,6 +877,10 @@ class HTMLWriter {
     // not its padding box). In that case we fall back to the absolute-pixel branch whose
     // left/top/width/height already reflect PAGX's padding-inset layout resolution.
     const Padding* parentPadding = nullptr;
+    // True for geometry flattened out of an identity-transform Group. Its original element still
+    // describes the layer-local shape exactly, so a stroke-only draw may use CSS even though the
+    // SVG fallback keeps the baked path data.
+    bool identityGroupGeometry = false;
   };
 
   struct PendingSVGDraw {

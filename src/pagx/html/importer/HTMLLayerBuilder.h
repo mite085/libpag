@@ -145,7 +145,8 @@ class HTMLLayerBuilder {
                                 const Padding& inset, BlendMode blendMode);
   void applyBorderStroke(Layer* layer, const HTMLBoxAttributes& box, Element* geometry,
                          bool& emitted);
-  void applyBoxShadows(Layer* layer, const HTMLBoxAttributes& box, bool& emitted);
+  void applyBoxShadows(Layer* layer, const HTMLBoxAttributes& box, Element* geometry,
+                       bool& emitted);
   void applyBackdropFilter(Layer* layer, const HTMLBoxAttributes& box, bool& emitted);
 
   HTMLDiagnosticSink& _diagnostics;

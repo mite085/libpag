@@ -1472,16 +1472,19 @@ bool HTMLWriter::canCSS(const std::vector<GeoInfo>& geos, const Fill* fill, cons
   if (hasTrim || hasMerge || geos.size() != 1) {
     return false;
   }
+  const GeoInfo& geo = geos[0];
+  // An identity Group's stroke-only geometry can use its original element for CSS while the SVG
+  // fallback keeps the baked path data. Other transformed / modifier-produced paths still cannot.
+  bool useNativeGroupStroke = geo.identityGroupGeometry && stroke != nullptr && fill == nullptr;
   if (stroke != nullptr) {
-    // A solid inside stroke on a single rounded Rectangle is exactly a CSS border with
-    // box-sizing:border-box. Emitting it as a border keeps the HTML importer's border round-trip
-    // (HTML -> PAGX stores Stroke align=Inside on the same Rectangle) from growing an inline SVG
-    // clip/mask chain on every export.
-    const GeoInfo& geo = geos[0];
-    if (stroke->align != StrokeAlign::Inside || stroke->color == nullptr ||
-        stroke->color->nodeType() != NodeType::SolidColor || !(stroke->width > 0.0f) ||
-        StrokeHasDashes(stroke) || stroke->join != LineJoin::Miter ||
-        geo.type != NodeType::Rectangle || !geo.modifiedPathData.empty()) {
+    // A solid stroke on a single Rectangle / Ellipse maps to CSS without SVG: inside is a border,
+    // outside is a zero-blur box-shadow spread, and center is an equal inset/outset spread pair.
+    // The importer folds those declarations back into the same native Stroke alignment, so repeated
+    // HTML round trips no longer grow an inline SVG clip/mask chain.
+    if (stroke->color == nullptr || stroke->color->nodeType() != NodeType::SolidColor ||
+        !(stroke->width > 0.0f) || StrokeHasDashes(stroke) || stroke->join != LineJoin::Miter ||
+        (geo.type != NodeType::Rectangle && geo.type != NodeType::Ellipse) ||
+        (!geo.modifiedPathData.empty() && !useNativeGroupStroke)) {
       return false;
     }
     if (_ctx->animation.elementIds.count(stroke) > 0 ||
@@ -1514,7 +1517,7 @@ bool HTMLWriter::canCSS(const std::vector<GeoInfo>& geos, const Fill* fill, cons
       }
     }
   }
-  if (!geos[0].modifiedPathData.empty()) {
+  if (!geos[0].modifiedPathData.empty() && !useNativeGroupStroke) {
     return false;
   }
   auto t = geos[0].type;
@@ -1636,8 +1639,21 @@ void HTMLWriter::renderCSSDiv(HTMLBuilder& out, const GeoInfo& geo, const Fill* 
   if (stroke != nullptr && stroke->color != nullptr &&
       stroke->color->nodeType() == NodeType::SolidColor) {
     auto sc = static_cast<const SolidColor*>(stroke->color);
-    style += ";box-sizing:border-box;border:" + CssFloatToString(stroke->width) + "px solid " +
-             ColorToRGBA(sc->color, stroke->alpha);
+    auto color = ColorToRGBA(sc->color, stroke->alpha);
+    if (stroke->align == StrokeAlign::Outside) {
+      style += ";box-shadow:0 0 0 " + CssFloatToString(stroke->width) + "px " + color;
+    } else if (stroke->align == StrokeAlign::Center) {
+      // Use equal inset/outset spreads instead of a half-width border: Chromium rounds
+      // sub-pixel border widths in computed style, which would make the two halves disagree
+      // when the HTML is imported back. Both spreads survive snapshot computation unchanged.
+      float halfWidth = stroke->width * 0.5f;
+      auto spread = CssFloatToString(halfWidth);
+      style +=
+          ";box-shadow:inset 0 0 0 " + spread + "px " + color + ",0 0 0 " + spread + "px " + color;
+    } else {
+      style +=
+          ";box-sizing:border-box;border:" + CssFloatToString(stroke->width) + "px solid " + color;
+    }
   }
 
   if (fill) {

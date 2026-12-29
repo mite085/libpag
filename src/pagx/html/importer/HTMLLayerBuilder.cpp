@@ -386,7 +386,7 @@ bool HTMLLayerBuilder::applyBackgroundVisuals(Layer* layer, const HTMLBoxAttribu
     emitted = true;
   }
   applyBorderStroke(layer, box, geometry, emitted);
-  applyBoxShadows(layer, box, emitted);
+  applyBoxShadows(layer, box, geometry, emitted);
   applyBackdropFilter(layer, box, emitted);
   return emitted;
 }
@@ -642,7 +642,13 @@ void HTMLLayerBuilder::applyBorderStroke(Layer* layer, const HTMLBoxAttributes& 
   emitted = true;
 }
 
-void HTMLLayerBuilder::applyBoxShadows(Layer* layer, const HTMLBoxAttributes& box, bool& emitted) {
+static bool IsZeroBlurSpread(const HTMLValueParser::ShadowSpec& shadow) {
+  return shadow.offsetX == 0.0f && shadow.offsetY == 0.0f && shadow.blur == 0.0f &&
+         shadow.spread > 0.0f;
+}
+
+void HTMLLayerBuilder::applyBoxShadows(Layer* layer, const HTMLBoxAttributes& box,
+                                       Element* geometry, bool& emitted) {
   if (box.boxShadow.empty()) return;
   // CSS spec defines the `box-shadow` blur-radius as the standard deviation of the Gaussian
   // blur, doubled. PAGX layer-style `blurX/blurY` values flow into tgfx's `ImageFilter::Blur`
@@ -651,7 +657,58 @@ void HTMLLayerBuilder::applyBoxShadows(Layer* layer, const HTMLBoxAttributes& bo
   // `box-shadow` — the `filter: drop-shadow()` consumer keeps its blur as-is, since the CSS
   // Filter spec defines that function's blur-radius as σ already.
   auto shadows = _valueParser.parseShadowList(box.boxShadow);
+  // A zero-blur, zero-offset spread paints exactly the silhouette grown outside the border box,
+  // which is PAGX's outside Stroke. An equal inset/outset spread pair of the same color is the
+  // centered ring emitted for a center Stroke. Fold those declarations back into native strokes
+  // instead of degrading them into shadow styles.
+  bool foldSpreadStroke = false;
+  StrokeAlign spreadAlign = StrokeAlign::Outside;
+  float spreadWidth = 0.0f;
+  Color spreadColor = {};
+  if (!box.borderSet && shadows.size() == 1 && !shadows[0].inset && IsZeroBlurSpread(shadows[0])) {
+    foldSpreadStroke = true;
+    spreadWidth = shadows[0].spread;
+    spreadColor = shadows[0].color;
+  } else if (!box.borderSet && shadows.size() == 2) {
+    const HTMLValueParser::ShadowSpec* inset = nullptr;
+    const HTMLValueParser::ShadowSpec* outset = nullptr;
+    for (const auto& shadow : shadows) {
+      if (shadow.inset) {
+        inset = &shadow;
+      } else {
+        outset = &shadow;
+      }
+    }
+    if (inset != nullptr && outset != nullptr && IsZeroBlurSpread(*inset) &&
+        IsZeroBlurSpread(*outset) && std::fabs(inset->spread - outset->spread) <= 1e-4f &&
+        inset->color == outset->color) {
+      foldSpreadStroke = true;
+      spreadAlign = StrokeAlign::Center;
+      spreadWidth = inset->spread + outset->spread;
+      spreadColor = inset->color;
+    }
+  }
+  if (foldSpreadStroke) {
+    if (geometry == nullptr) {
+      geometry = buildBackgroundGeometry(box);
+      layer->contents.push_back(geometry);
+    }
+    auto stroke = _document->makeNode<Stroke>();
+    auto solid = _document->makeNode<SolidColor>();
+    solid->color = spreadColor;
+    stroke->color = solid;
+    stroke->width = spreadWidth;
+    stroke->align = spreadAlign;
+    layer->contents.push_back(stroke);
+    emitted = true;
+    return;
+  }
   for (auto& s : shadows) {
+    if (s.spread != 0.0f) {
+      _diagnostics.warn(
+          "html: box-shadow spread is not yet mapped by HTML import and was ignored; "
+          "PAGX shadow styles support spread");
+    }
     const float sigma = s.blur * 0.5f;
     if (s.inset) {
       auto inner = _document->makeNode<InnerShadowStyle>();
