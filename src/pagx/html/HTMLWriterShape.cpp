@@ -1624,11 +1624,10 @@ void HTMLWriter::renderCSSDiv(HTMLBuilder& out, const GeoInfo& geo, const Fill* 
   // Always write the layout-resolved absolute pixel box instead of `inset:0`. A full-parent
   // fill comes back from an HTML import with explicit width/height, so emitting `inset:0` only
   // on the first export would change the same unchanged fill between H1 and H2 forever.
-  std::string positionStyle =
+  std::string style =
       "position:absolute;left:" + CssFloatToString(left + _ctx->savedChildLayerOffsetX) +
       "px;top:" + CssFloatToString(top + _ctx->savedChildLayerOffsetY) +
       "px;width:" + CssFloatToString(w) + "px;height:" + CssFloatToString(h) + "px";
-  std::string style = positionStyle;
 
   if (isEllipse) {
     style += ";border-radius:50%";
@@ -1766,24 +1765,6 @@ void HTMLWriter::renderCSSDiv(HTMLBuilder& out, const GeoInfo& geo, const Fill* 
     }
   }
   auto animId = _ctx->claimAnimatedDomId(idCandidates);
-  bool wrapPaintBox = _ctx->wrapSolidCSSPaintBoxes && animId.empty() && stroke == nullptr &&
-                      fill != nullptr && fill->color != nullptr &&
-                      fill->color->nodeType() == NodeType::SolidColor;
-  if (wrapPaintBox) {
-    // Match the Layer + paint DOM produced by re-importing this box: the outer element keeps only
-    // the geometry slot, while the solid paint lives on an inner element at the local origin.
-    out.openTag("div");
-    out.addAttr("style", positionStyle);
-    out.closeTagStart();
-    out.openTag("div");
-    std::string innerStyle = "position:absolute;left:0px;top:0px;width:" + CssFloatToString(w) +
-                             "px;height:" + CssFloatToString(h) + "px" +
-                             style.substr(positionStyle.size());
-    out.addAttr("style", innerStyle);
-    out.closeTagSelfClosing();
-    out.closeTag();
-    return;
-  }
   out.openTag("div");
   if (!animId.empty()) {
     out.addAttr("id", animId);

@@ -391,11 +391,6 @@ class HTMLWriterContext {
   float savedChildLayerOffsetX = 0;
   float savedChildLayerOffsetY = 0;
 
-  // Set only while writing a layer that emits non-animated sibling DropShadowStyle boxes. Those
-  // shadows and the layer's own solid CSS paints use the same outer-box + inner-paint DOM shape as
-  // the Layers produced by re-importing them, so the first export already has the stable structure.
-  bool wrapSolidCSSPaintBoxes = false;
-
   // Set by writeLayer before emitting the layer's contents. When non-empty, the layer has hoisted
   // font CSS onto its own style attribute, so child Text spans should skip the font-* properties
   // that are already covered by this signature. Reset to empty when leaving the layer.

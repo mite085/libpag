@@ -3022,16 +3022,6 @@ void HTMLWriter::writeLayerContent(HTMLBuilder& out, const Layer* layer, LayerCo
     _ctx->fontHoistSignature = {};
   }
 
-  bool wrapSolidPaint = !state.filterStyle.pendingSiblingShadows.empty();
-  for (const auto& shadow : state.filterStyle.pendingSiblingShadows) {
-    if (shadow.innerStyle.empty()) {
-      wrapSolidPaint = false;
-      break;
-    }
-  }
-  bool savedWrapSolidPaint = _ctx->wrapSolidCSSPaintBoxes;
-  _ctx->wrapSolidCSSPaintBoxes = wrapSolidPaint;
-
   if (state.filterStyle.useMirrorTile) {
     // Simulate BlurFilter.tileMode=Mirror with 3x3 copies under a shared blur window.
     auto* blur = static_cast<const BlurFilter*>(layer->filters[0]);
@@ -3093,7 +3083,6 @@ void HTMLWriter::writeLayerContent(HTMLBuilder& out, const Layer* layer, LayerCo
   } else {
     writeLayerInner(out, layer, contentAlpha, state.childDistribute, state.isFlexContainer);
   }
-  _ctx->wrapSolidCSSPaintBoxes = savedWrapSolidPaint;
 
   for (auto& [styleType, layerStyle] : state.filterStyle.aboveStyles) {
     auto blendStr = BlendModeToMixBlendMode(layerStyle->blendMode);
