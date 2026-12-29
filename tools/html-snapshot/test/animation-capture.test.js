@@ -21,6 +21,7 @@ const {
   pagxNormalizeTiming,
   pagxBoxShadowToFilter,
   pagxResolveWaapiEasing,
+  pagxUniformKeyframeEasing,
   pagxBuildCanonicalAnimation,
   pagxTransitionDescriptorFromBags,
   pagxOverlayDisturbsFlow,
@@ -664,16 +665,18 @@ describe('pagxBuildCanonicalAnimation', () => {
     expect(pagxBuildCanonicalAnimation(empty, 0, PAGX_ANIM_PREFIX)).toBeNull();
   });
 
-  test('rounds offsets to one decimal percent', () => {
+  test('keeps four decimals of percent so frame times round-trip', () => {
     const odd = Object.assign({}, cap, {
       keyframes: [
         { offset: 0, props: { opacity: '0' } },
         { offset: 1 / 3, props: { opacity: '0.5' } },
+        { offset: 10 / 6000, props: { opacity: '0.7' } },
         { offset: 1, props: { opacity: '1' } },
       ],
     });
     const out = pagxBuildCanonicalAnimation(odd, 0, PAGX_ANIM_PREFIX);
-    expect(out.keyframesCss).toContain('33.3% {');
+    expect(out.keyframesCss).toContain('33.3333% {');
+    expect(out.keyframesCss).toContain('0.1667% {');
   });
 
   test('emits filter keyframes (glow / halo)', () => {
@@ -687,6 +690,47 @@ describe('pagxBuildCanonicalAnimation', () => {
     const out = pagxBuildCanonicalAnimation(glow, 0, PAGX_ANIM_PREFIX);
     expect(out.keyframesCss).toContain('filter: none');
     expect(out.keyframesCss).toContain('filter: drop-shadow(rgb(40, 224, 208) 0px 0px 16px)');
+  });
+});
+
+describe('pagxUniformKeyframeEasing', () => {
+  test('reads the authored per-stop easing from WAAPI keyframes', () => {
+    const easing = pagxUniformKeyframeEasing([
+      { offset: 0, easing: 'cubic-bezier(0.68, -0.55, 0.27, 1.55)' },
+      { offset: 1, easing: 'linear' },
+    ]);
+    expect(easing).toBe('cubic-bezier(0.68, -0.55, 0.27, 1.55)');
+  });
+
+  test('prefers the authored easing over a synthesized duplicate offset stop', () => {
+    const easing = pagxUniformKeyframeEasing([
+      { offset: 0, easing: 'cubic-bezier(0, 0, 0.58, 1)' },
+      { offset: 0, easing: 'linear' },
+      { offset: 1, easing: 'linear' },
+    ]);
+    expect(easing).toBe('cubic-bezier(0, 0, 0.58, 1)');
+  });
+
+  test('returns null when stops mix timings', () => {
+    expect(pagxUniformKeyframeEasing([
+      { offset: 0, easing: 'ease-in' },
+      { offset: 0.5, easing: 'linear' },
+      { offset: 1, easing: 'linear' },
+    ])).toBeNull();
+  });
+
+  test('returns linear when every stop is linear', () => {
+    expect(pagxUniformKeyframeEasing([
+      { offset: 0, easing: 'linear' },
+      { offset: 1, easing: 'linear' },
+    ])).toBe('linear');
+  });
+
+  test('treats the identity cubic-bezier as linear', () => {
+    expect(pagxUniformKeyframeEasing([
+      { offset: 0, easing: 'cubic-bezier(0, 0, 1, 1)' },
+      { offset: 1, easing: 'linear' },
+    ])).toBe('linear');
   });
 });
 
