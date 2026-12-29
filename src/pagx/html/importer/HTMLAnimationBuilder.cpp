@@ -799,6 +799,32 @@ SolidColor* FindSolidFillInElements(const std::vector<Element*>& elements, int e
 // `perspective: 100px` then stops scaling), while keeping it on both cannot duplicate the
 // projection. After the split, `outer.children` contains `inner` only. `alpha` stays on `outer`
 // because the alpha channel still targets the original id.
+bool CanAnimateTransformInPlace(const Layer* layer) {
+  if (!layer->matrix.isIdentity() || !layer->matrix3D.isIdentity() ||
+      HasLayerTransformComponents(layer)) {
+    return false;
+  }
+  if (!pag::FloatNearlyZero(layer->anchor.x) || !pag::FloatNearlyZero(layer->anchor.y) ||
+      layer->anchorZ != 0.0f) {
+    return false;
+  }
+  if (layer->includeInLayout || layer->layout != LayoutMode::None || !layer->padding.isZero() ||
+      layer->hasScrollRect || layer->clipToBounds || layer->mask != nullptr) {
+    return false;
+  }
+  if (!std::isnan(layer->right) || !std::isnan(layer->bottom) || !std::isnan(layer->centerX) ||
+      !std::isnan(layer->centerY)) {
+    return false;
+  }
+  if (!std::isnan(layer->left) && !pag::FloatNearlyZero(layer->left)) {
+    return false;
+  }
+  if (!std::isnan(layer->top) && !pag::FloatNearlyZero(layer->top)) {
+    return false;
+  }
+  return true;
+}
+
 Layer* SplitForTransformAnimation(Layer* outer, PAGXDocument* document,
                                   HTMLIdAllocator& idAllocator) {
   auto* inner = document->makeNode<Layer>();
@@ -1737,7 +1763,9 @@ bool HTMLAnimationBuilder::buildForElement(
   // fills it and owns the local animated transform. Done lazily so static elements stay flat.
   Layer* xyTarget = nullptr;
   if (!xKeys.empty() || !yKeys.empty()) {
-    xyTarget = SplitForTransformAnimation(layer, _document, _idAllocator);
+    xyTarget = CanAnimateTransformInPlace(layer)
+                   ? nullptr
+                   : SplitForTransformAnimation(layer, _document, _idAllocator);
   }
 
   // Tracks the innermost layer that still owns the element's renderable state after any
