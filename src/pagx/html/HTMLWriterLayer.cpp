@@ -3273,8 +3273,7 @@ bool HTMLWriter::writeCollapsedInlineSvg(HTMLBuilder& out, const Layer* layer) {
 
 bool HTMLWriter::writeMergedBackgroundLayer(HTMLBuilder& out, const Layer* layer,
                                             LayoutMode parentLayout) {
-  if (_ctx->animationsActive || !_ctx->fadeVars.empty() ||
-      _ctx->bakedTextureLayers.count(layer) > 0) {
+  if (!_ctx->fadeVars.empty() || _ctx->bakedTextureLayers.count(layer) > 0) {
     return false;
   }
   if (!layer->visible || layer->alpha != 1.0f || layer->blendMode != BlendMode::Normal ||
@@ -3320,6 +3319,11 @@ bool HTMLWriter::writeMergedBackgroundLayer(HTMLBuilder& out, const Layer* layer
   auto* fill = static_cast<const Fill*>(fillElement);
   if (fill->placement != LayerPlacement::Background || fill->blendMode != BlendMode::Normal ||
       fill->color == nullptr || fill->color->nodeType() != NodeType::SolidColor) {
+    return false;
+  }
+  if (_ctx->animation.elementIds.count(geometry) > 0 ||
+      _ctx->animation.elementIds.count(fill) > 0 ||
+      _ctx->animation.elementIds.count(fill->color) > 0) {
     return false;
   }
   auto* solid = static_cast<const SolidColor*>(fill->color);
