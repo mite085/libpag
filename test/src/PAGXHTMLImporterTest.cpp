@@ -4910,6 +4910,21 @@ PAG_TEST(PAGXHTMLImporterTest, NameAttributeOnSvgAndImagePropagatesToLayer) {
   EXPECT_NE(std::find(names.begin(), names.end(), "徽章图片"), names.end());
 }
 
+PAG_TEST(PAGXHTMLImporterTest, SnapshotTextWrapperCollapsesIntoSingleTextLayer) {
+  auto doc = ParseFromString(R"HTML(
+    <html><body style="width:120px;height:40px">
+      <div style="position:absolute;left:10px;top:5px;width:80px;height:18px">
+        <span style="position:absolute;left:0px;top:0px;width:80px;height:17px;color:#142C45;font-family:Arial;font-size:16px;white-space:pre" data-pagx-intrinsic-width="center">Alpha</span>
+      </div>
+    </body></html>
+  )HTML");
+  ASSERT_NE(doc, nullptr);
+  auto* layer = doc->layers.front()->children.front();
+  EXPECT_TRUE(layer->children.empty());
+  EXPECT_NE(FindElementOfType<pagx::Text>(layer), nullptr);
+  EXPECT_EQ(layer->centerX, 0.0f);
+}
+
 //==================================================================================================
 // Image / SVG / Options tests
 //==================================================================================================

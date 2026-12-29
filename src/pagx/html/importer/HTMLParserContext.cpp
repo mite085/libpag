@@ -1087,6 +1087,9 @@ Layer* HTMLParserContext::convertElement(const std::shared_ptr<DOMNode>& element
   attachParentCamera(element, inherited);
 
   if (IsContainerTag(tag)) {
+    if (canCollapseTextWrapper(element, box)) {
+      return _layerBuilder->wrapForMargin(convertTextWrapper(element, box, childInherited), box);
+    }
     return _layerBuilder->wrapForMargin(convertContainer(element, box, childInherited, depth), box);
   }
   if (IsTextLeafTag(tag)) {
@@ -1232,6 +1235,135 @@ Layer* HTMLParserContext::convertTextLeaf(const std::shared_ptr<DOMNode>& elemen
   // assignment does not enqueue CSS animations for the post-tree animation pass. Without this,
   // animations on <span>/<a>/<p>/<h1>... elements are silently dropped while identical styles on
   // a <div> work, which is especially visible for per-character text animations.
+  assignElementId(layer, element);
+  return layer;
+}
+
+static bool HasOnlyInlineTextDescendants(const std::shared_ptr<DOMNode>& element) {
+  for (auto child = element->getFirstChild(); child; child = child->getNextSibling()) {
+    if (child->type == DOMNodeType::Text) {
+      continue;
+    }
+    if (child->type != DOMNodeType::Element || !IsInlineLeafChildName(child->name)) {
+      return false;
+    }
+    if (!HasOnlyInlineTextDescendants(child)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+static std::shared_ptr<DOMNode> FindSingleTextLeafChild(const std::shared_ptr<DOMNode>& element) {
+  std::shared_ptr<DOMNode> onlyChild = nullptr;
+  for (auto child = element->getFirstChild(); child; child = child->getNextSibling()) {
+    if (child->type == DOMNodeType::Text) {
+      if (!Trim(child->name).empty()) {
+        return nullptr;
+      }
+      continue;
+    }
+    if (child->type != DOMNodeType::Element) {
+      continue;
+    }
+    if (onlyChild != nullptr || !IsTextLeafTag(child->name)) {
+      return nullptr;
+    }
+    onlyChild = child;
+  }
+  if (onlyChild == nullptr || !HasOnlyInlineTextDescendants(onlyChild)) {
+    return nullptr;
+  }
+  return onlyChild;
+}
+
+static bool BoxHasNonTextVisuals(const HTMLBoxAttributes& box) {
+  if (HTMLLayerBuilder::hasBackgroundVisuals(box) || box.backgroundClipText) {
+    return true;
+  }
+  if (box.displayFlex || box.paddingSet || box.gapSet) {
+    return true;
+  }
+  if (!box.filter.empty() || !box.backdropFilter.empty()) {
+    return true;
+  }
+  if (!box.maskImage.empty() || !box.clipPathRef.empty() || box.clipOverflow) {
+    return true;
+  }
+  if (box.transform.valid || box.preserve3D) {
+    return true;
+  }
+  if (box.opacitySet && box.opacity < 1.0f) {
+    return true;
+  }
+  return !box.mixBlendMode.empty() && box.mixBlendMode != "normal";
+}
+
+bool HTMLParserContext::canCollapseTextWrapper(const std::shared_ptr<DOMNode>& element,
+                                               const HTMLBoxAttributes& box) {
+  bool hasFixedBox = (!std::isnan(box.widthPx) || !std::isnan(box.widthPct)) &&
+                     (!std::isnan(box.heightPx) || !std::isnan(box.heightPct));
+  if (element == nullptr || !hasFixedBox || box.camera.Has() || BoxHasNonTextVisuals(box)) {
+    return false;
+  }
+  auto onlyChild = FindSingleTextLeafChild(element);
+  if (onlyChild == nullptr) {
+    return false;
+  }
+  const std::string* childStyleAttr = onlyChild->findAttribute("style");
+  if (childStyleAttr != nullptr) {
+    std::unordered_map<std::string, std::string> childInlineStyle;
+    ParseStyleString(*childStyleAttr, childInlineStyle);
+    std::string textAlign = LookupLowerTrimmed(childInlineStyle, "text-align");
+    if (!textAlign.empty() && textAlign != "left" && textAlign != "start") {
+      return false;
+    }
+  }
+  if (onlyChild->findAttribute("id") != nullptr || onlyChild->findAttribute("name") != nullptr ||
+      onlyChild->findAttribute("data-pagx-text") != nullptr ||
+      onlyChild->findAttribute("data-pagx-text-part") != nullptr) {
+    return false;
+  }
+  HTMLBoxAttributes childBox = _styleCascade->computeBoxAttributes(onlyChild);
+  if (BoxHasNonTextVisuals(childBox)) {
+    return false;
+  }
+  if (childBox.absolute) {
+    if ((!std::isnan(childBox.leftPx) && std::fabs(childBox.leftPx) > 0.5f) ||
+        (!std::isnan(childBox.topPx) && std::fabs(childBox.topPx) > 0.5f) ||
+        !std::isnan(childBox.rightPx) || !std::isnan(childBox.bottomPx)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+Layer* HTMLParserContext::convertTextWrapper(const std::shared_ptr<DOMNode>& element,
+                                             const HTMLBoxAttributes& box,
+                                             const HTMLInheritedStyle& inherited) {
+  auto onlyChild = FindSingleTextLeafChild(element);
+  if (onlyChild == nullptr) {
+    return nullptr;
+  }
+  HTMLBoxAttributes wrapperBox = box;
+  bool centerIntrinsic = false;
+  const auto* intrinsicWidth = onlyChild->findAttribute("data-pagx-intrinsic-width");
+  if (intrinsicWidth != nullptr) {
+    std::string mode = ToLower(Trim(*intrinsicWidth));
+    if (mode == "true" || mode == "center") {
+      wrapperBox.widthPx = NAN;
+      wrapperBox.widthPct = NAN;
+    }
+    centerIntrinsic = mode == "center";
+  }
+  HTMLInheritedStyle childInherited = _styleCascade->resolveInheritedStyle(onlyChild, inherited);
+  auto* layer = _textFragmentBuilder->convertTextLeaf(element, wrapperBox, childInherited, true,
+                                                      onlyChild);
+  if (centerIntrinsic && layer != nullptr) {
+    layer->left = NAN;
+    layer->right = NAN;
+    layer->centerX = 0.0f;
+  }
   assignElementId(layer, element);
   return layer;
 }

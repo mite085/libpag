@@ -100,6 +100,14 @@ class HTMLParserContext {
   Layer* convertTextLeaf(const std::shared_ptr<DOMNode>& element, const HTMLBoxAttributes& box,
                          const HTMLInheritedStyle& inherited);
 
+  // html-snapshot always renders a text leaf as a positioned box div wrapping a single line span.
+  // Collapsing that wrapper back into one text layer keeps the exporter's one-div-per-layer output
+  // stable across HTML -> PAGX -> HTML round trips instead of adding a container layer per pass.
+  bool canCollapseTextWrapper(const std::shared_ptr<DOMNode>& element,
+                              const HTMLBoxAttributes& box);
+  Layer* convertTextWrapper(const std::shared_ptr<DOMNode>& element, const HTMLBoxAttributes& box,
+                            const HTMLInheritedStyle& inherited);
+
   // <img> conversion.
   Layer* convertImage(const std::shared_ptr<DOMNode>& element, const HTMLBoxAttributes& box);
 

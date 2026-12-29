@@ -1469,8 +1469,26 @@ void HTMLWriter::applySVGStroke(HTMLBuilder& out, const Stroke* stroke, float pa
 
 bool HTMLWriter::canCSS(const std::vector<GeoInfo>& geos, const Fill* fill, const Stroke* stroke,
                         bool hasTrim, bool hasMerge) {
-  if (hasTrim || hasMerge || geos.size() != 1 || stroke) {
+  if (hasTrim || hasMerge || geos.size() != 1) {
     return false;
+  }
+  if (stroke != nullptr) {
+    // A solid inside stroke on a single rounded Rectangle is exactly a CSS border with
+    // box-sizing:border-box. Emitting it as a border keeps the HTML importer's border round-trip
+    // (HTML -> PAGX stores Stroke align=Inside on the same Rectangle) from growing an inline SVG
+    // clip/mask chain on every export.
+    const GeoInfo& geo = geos[0];
+    if (fill != nullptr || stroke->align != StrokeAlign::Inside ||
+        stroke->color == nullptr || stroke->color->nodeType() != NodeType::SolidColor ||
+        !(stroke->width > 0.0f) || StrokeHasDashes(stroke) || stroke->join != LineJoin::Miter ||
+        geo.type != NodeType::Rectangle || !geo.modifiedPathData.empty()) {
+      return false;
+    }
+    if (_ctx->animation.elementIds.count(stroke) > 0 ||
+        _ctx->animation.elementIds.count(geos[0].element) > 0 ||
+        _ctx->animation.elementIds.count(stroke->color) > 0) {
+      return false;
+    }
   }
   // A gradient the animation pass drives needs its SVG definition: the CSS `background` shorthand is
   // one opaque string, so an animated centre / radius / stop colour has nowhere to land (a radial
@@ -1565,8 +1583,8 @@ bool HTMLWriter::canCSS(const std::vector<GeoInfo>& geos, const Fill* fill, cons
   return true;
 }
 
-void HTMLWriter::renderCSSDiv(HTMLBuilder& out, const GeoInfo& geo, const Fill* fill, float alpha,
-                              BlendMode painterBlend) {
+void HTMLWriter::renderCSSDiv(HTMLBuilder& out, const GeoInfo& geo, const Fill* fill,
+                              const Stroke* stroke, float alpha, BlendMode painterBlend) {
   bool isRect = geo.type == NodeType::Rectangle;
   float left = 0, top = 0, w = 0, h = 0;
   float roundness = 0;
@@ -1629,6 +1647,13 @@ void HTMLWriter::renderCSSDiv(HTMLBuilder& out, const GeoInfo& geo, const Fill* 
     style += ";border-radius:50%";
   } else if (roundness > 0) {
     style += ";border-radius:" + CssFloatToString(roundness) + "px";
+  }
+
+  if (stroke != nullptr && stroke->color != nullptr &&
+      stroke->color->nodeType() == NodeType::SolidColor) {
+    auto sc = static_cast<const SolidColor*>(stroke->color);
+    style += ";box-sizing:border-box;border:" + CssFloatToString(stroke->width) + "px solid " +
+             ColorToRGBA(sc->color, stroke->alpha);
   }
 
   if (fill) {
@@ -2620,7 +2645,7 @@ void HTMLWriter::renderGeo(HTMLBuilder& out, const std::vector<GeoInfo>& geos, c
   }
   if (canCSS(geos, fill, stroke, hasTrim, false)) {
     flushPendingSVGDraws(out);
-    renderCSSDiv(out, geos[0], fill, alpha, painterBlend);
+    renderCSSDiv(out, geos[0], fill, stroke, alpha, painterBlend);
   } else {
     renderSVG(out, geos, fill, stroke, alpha, painterBlend, trim, mergeMode);
   }

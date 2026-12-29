@@ -1051,8 +1051,8 @@ class HTMLWriter {
                  bool hasMerge, MergePathMode mergeMode = MergePathMode::Append);
   bool canCSS(const std::vector<GeoInfo>& geos, const Fill* fill, const Stroke* stroke,
               bool hasTrim, bool hasMerge);
-  void renderCSSDiv(HTMLBuilder& out, const GeoInfo& geo, const Fill* fill, float alpha,
-                    BlendMode painterBlend);
+  void renderCSSDiv(HTMLBuilder& out, const GeoInfo& geo, const Fill* fill, const Stroke* stroke,
+                    float alpha, BlendMode painterBlend);
   void renderDiamondCanvas(HTMLBuilder& out, const GeoInfo& geo, const Fill* fill, float alpha,
                            BlendMode painterBlend);
   void renderConicCanvas(HTMLBuilder& out, const std::vector<GeoInfo>& geos, const Fill* fill,

@@ -926,10 +926,10 @@ CLI_TEST(PAGXHtmlTest, RectangleStrokeRoundnessIsClampedToBounds) {
       ProjectPath::Absolute("resources/pagx_to_html/unit/rectangle_stroke_roundness.pagx"),
       options);
   ASSERT_FALSE(html.empty());
-  EXPECT_NE(html.find("rx=\"18\""), std::string::npos);
-  EXPECT_NE(html.find("ry=\"18\""), std::string::npos);
+  EXPECT_NE(html.find("border-radius:18px"), std::string::npos);
+  EXPECT_NE(html.find("border:2px solid #EDEDED"), std::string::npos);
+  EXPECT_EQ(html.find("border-radius:80px"), std::string::npos);
   EXPECT_EQ(html.find("rx=\"80\""), std::string::npos);
-  EXPECT_EQ(html.find("ry=\"80\""), std::string::npos);
 }
 
 CLI_TEST(PAGXHtmlTest, GeometryEllipse) {
