@@ -2546,8 +2546,22 @@ function freezeSvg(svgEl, rect) {
   // Pin the dimensions here from the browser's measured rect so the importer
   // scales the viewBox into the visible box.
   if (rect && Number.isFinite(rect.width) && Number.isFinite(rect.height)) {
-    clone.setAttribute('width', String(Math.round(rect.width * 1000) / 1000));
-    clone.setAttribute('height', String(Math.round(rect.height * 1000) / 1000));
+    // An explicit pixel width/height the author already pinned matches the layout even when the
+    // browser quantised the box to its 1/64px layout unit. Overwriting it with the quantised rect
+    // breaks the exact aspect ratio shared with `viewBox`, so the importer adds a ~0.9999 scale
+    // wrapper that compounds on every round-trip.
+    const authoredPx = (name) => {
+      const raw = svgEl.getAttribute ? svgEl.getAttribute(name) : null;
+      if (raw == null) return null;
+      const m = /^\s*([+-]?(?:\d+\.?\d*|\.\d+))\s*(?:px)?\s*$/i.exec(raw);
+      return m ? parseFloat(m[1]) : null;
+    };
+    const aw = authoredPx('width');
+    const ah = authoredPx('height');
+    const keepW = aw != null && Math.abs(aw - rect.width) <= 0.05;
+    const keepH = ah != null && Math.abs(ah - rect.height) <= 0.05;
+    if (!keepW) clone.setAttribute('width', String(Math.round(rect.width * 1000) / 1000));
+    if (!keepH) clone.setAttribute('height', String(Math.round(rect.height * 1000) / 1000));
   }
   const fallback = (getComputedStyle(svgEl).color || 'rgb(0, 0, 0)').trim();
   const walk = (orig, dst, inheritedColor, inheritedAttrs, isRoot) => {
