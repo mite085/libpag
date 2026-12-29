@@ -77,4 +77,12 @@ std::string HTMLIdAllocator::generateUnique(const std::string& prefix) {
   return id;
 }
 
+bool HTMLIdAllocator::reserveProvided(const std::string& id) {
+  if (id.empty() || _existingIds.count(id) > 0) {
+    return false;
+  }
+  _existingIds.insert(id);
+  return true;
+}
+
 }  // namespace pagx

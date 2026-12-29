@@ -956,6 +956,22 @@ std::string HTMLParserContext::serializeSvg(const std::shared_ptr<DOMNode>& svgN
   return _svgEmitter->serialize(svgNode);
 }
 
+static std::string MaskIdFromSvgRoot(const std::string& svgContent) {
+  if (svgContent.empty()) {
+    return {};
+  }
+  auto dom = XMLDOM::Make(reinterpret_cast<const uint8_t*>(svgContent.data()), svgContent.size());
+  if (!dom) {
+    return {};
+  }
+  auto root = dom->getRootNode();
+  if (!root) {
+    return {};
+  }
+  auto* idAttr = root->findAttribute("data-mask-id");
+  return idAttr != nullptr ? *idAttr : std::string{};
+}
+
 void HTMLParserContext::applyMaskOrClip(Layer* layer, const HTMLBoxAttributes& box) {
   if (layer == nullptr) return;
   bool hasMaskImage = !box.maskImage.empty() && ToLower(box.maskImage).find("none") != 0;
@@ -968,7 +984,7 @@ void HTMLParserContext::applyMaskOrClip(Layer* layer, const HTMLBoxAttributes& b
     warn("html: element carries both mask-image and clip-path; clip-path ignored");
     hasClipPath = false;
   }
-
+  std::string preservedMaskId;
   std::string svgContent;
   MaskType maskType = MaskType::Alpha;
   if (hasMaskImage) {
@@ -992,6 +1008,7 @@ void HTMLParserContext::applyMaskOrClip(Layer* layer, const HTMLBoxAttributes& b
           "ignored");
       return;
     }
+    preservedMaskId = MaskIdFromSvgRoot(svgContent);
     maskType = (box.maskMode == "luminance") ? MaskType::Luminance : MaskType::Alpha;
   } else {
     // CSS `clip-path`: either a `url(#id)` reference to a hidden <clipPath> def, or a basic shape
@@ -1016,6 +1033,10 @@ void HTMLParserContext::applyMaskOrClip(Layer* layer, const HTMLBoxAttributes& b
       if (clipNode == nullptr) {
         warn("html: clip-path references an unknown <clipPath> id; ignored");
         return;
+      }
+      auto* maskIdAttr = clipNode->findAttribute("data-mask-id");
+      if (maskIdAttr != nullptr) {
+        preservedMaskId = *maskIdAttr;
       }
       for (auto child = clipNode->getFirstChild(); child; child = child->getNextSibling()) {
         inner += _svgEmitter->serialize(child);
@@ -1073,7 +1094,10 @@ void HTMLParserContext::applyMaskOrClip(Layer* layer, const HTMLBoxAttributes& b
   }
   // The mask layer needs a stable id so the exporter can serialise the `mask="@id"` reference;
   // without one the masked layer would lose its mask on a PAGX round-trip (export then re-import).
-  if (maskLayer->id.empty()) {
+  // Reuse the id carried on the masked host when available so named masks keep their identity.
+  if (!preservedMaskId.empty() && _idAllocator->reserveProvided(preservedMaskId)) {
+    maskLayer->id = preservedMaskId;
+  } else if (maskLayer->id.empty()) {
     maskLayer->id = _idAllocator->generateUnique("mask");
   }
   // Adopt the mask's nodes. adoptNodes() renames the SVG importer's auto-generated ids (path1,

@@ -2264,8 +2264,9 @@ CLI_TEST(PAGXHtmlTest, MaskAsChildNotEmittedAsContent) {
   EXPECT_TRUE(html.find("clip-path") != std::string::npos ||
               html.find("mask-image") != std::string::npos)
       << "the contour mask must still produce a clip-path / mask-image";
-  // The mask layer must NOT be emitted as a visible element in the body.
-  EXPECT_EQ(html.find("id=\"coverMask\""), std::string::npos)
+  // The mask layer must NOT be emitted as a visible element in the body. (The mask id may still
+  // travel as a `data-mask-id` marker on the mask definition, which is not a DOM id.)
+  EXPECT_EQ(html.find(" id=\"coverMask\""), std::string::npos)
       << "the mask layer must not appear as visible content";
 }
 

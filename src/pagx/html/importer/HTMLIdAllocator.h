@@ -62,6 +62,12 @@ class HTMLIdAllocator {
    */
   std::string generateUnique(const std::string& prefix);
 
+  /**
+   * Reserves an externally supplied id (for example a mask id carried through the HTML round-trip)
+   * when it is unused. Returns false when the id is empty or already taken.
+   */
+  bool reserveProvided(const std::string& id);
+
  private:
   std::unordered_set<std::string> _existingIds = {};
   int _nextGeneratedId = 0;

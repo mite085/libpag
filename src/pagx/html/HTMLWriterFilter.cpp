@@ -700,6 +700,9 @@ std::string HTMLWriter::writeMaskCSS(const Layer* mask, MaskType type) {
   // content matrix translation that is then cancelled when composed with the mask layer's own
   // matrix, so the origin shift is folded into each geometry element's transform instead.
   svg.addAttr("viewBox", "0 0 " + CssFloatToString(svgW) + " " + CssFloatToString(svgH));
+  if (!mask->id.empty()) {
+    svg.addAttr("data-mask-id", mask->id);
+  }
   svg.closeTagStart();
 
   if (bakedMask != nullptr) {
@@ -1179,6 +1182,9 @@ std::string HTMLWriter::writeClipDef(const Layer* mask) {
   std::string id = _ctx->nextId("clip");
   _defs->openTag("clipPath");
   _defs->addAttr("id", id);
+  if (mask != nullptr && !mask->id.empty()) {
+    _defs->addAttr("data-mask-id", mask->id);
+  }
   _defs->closeTagStart();
   writeClipContent(*_defs, mask, {});
   _defs->closeTag();
