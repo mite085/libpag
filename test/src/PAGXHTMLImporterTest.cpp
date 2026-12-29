@@ -4910,6 +4910,28 @@ PAG_TEST(PAGXHTMLImporterTest, NameAttributeOnSvgAndImagePropagatesToLayer) {
   EXPECT_NE(std::find(names.begin(), names.end(), "徽章图片"), names.end());
 }
 
+PAG_TEST(PAGXHTMLImporterTest, SnapshotVerticalTextWrapperCollapsesIntoSingleLayer) {
+  auto doc = ParseFromString(R"HTML(
+    <html><body style="width:120px;height:160px">
+      <div style="position:absolute;left:8px;top:8px;width:84px;height:124px">
+        <div style="position:absolute;left:58px;top:0px;width:22px;height:120px">
+          <span style="position:absolute;left:-4px;top:0px;width:30px;height:120px;color:#9A3412;font-family:Arial;font-size:20px;line-height:30px;writing-mode:vertical-rl;white-space:nowrap">竖排文字测试</span>
+        </div>
+      </div>
+    </body></html>
+  )HTML");
+  ASSERT_NE(doc, nullptr);
+  auto* layer = doc->layers.front()->children.front();
+  EXPECT_TRUE(layer->children.empty());
+  EXPECT_EQ(layer->width, 84.0f);
+  EXPECT_EQ(layer->height, 124.0f);
+  auto* textBox = FindElementOfType<pagx::TextBox>(layer);
+  ASSERT_NE(textBox, nullptr);
+  EXPECT_EQ(textBox->writingMode, pagx::WritingMode::Vertical);
+  EXPECT_EQ(textBox->lineHeight, 30.0f);
+  EXPECT_EQ(textBox->percentWidth, 100.0f);
+}
+
 PAG_TEST(PAGXHTMLImporterTest, SnapshotTextWrapperCollapsesIntoSingleTextLayer) {
   auto doc = ParseFromString(R"HTML(
     <html><body style="width:120px;height:40px">

@@ -1087,6 +1087,9 @@ Layer* HTMLParserContext::convertElement(const std::shared_ptr<DOMNode>& element
   attachParentCamera(element, inherited);
 
   if (IsContainerTag(tag)) {
+    if (auto* vertical = convertVerticalTextWrapper(element, box, childInherited)) {
+      return _layerBuilder->wrapForMargin(vertical, box);
+    }
     if (canCollapseTextWrapper(element, box)) {
       return _layerBuilder->wrapForMargin(convertTextWrapper(element, box, childInherited), box);
     }
@@ -1125,6 +1128,33 @@ Layer* HTMLParserContext::convertElement(const std::shared_ptr<DOMNode>& element
   }
   warn("html: element '" + tag + "' not supported; skipped");
   return nullptr;
+}
+
+static bool BoxHasNonTextVisuals(const HTMLBoxAttributes& box);
+static std::shared_ptr<DOMNode> FindSingleElementChild(const std::shared_ptr<DOMNode>& element) {
+  std::shared_ptr<DOMNode> onlyChild = nullptr;
+  for (auto child = element->getFirstChild(); child; child = child->getNextSibling()) {
+    if (child->type == DOMNodeType::Text) {
+      if (!Trim(child->name).empty()) {
+        return nullptr;
+      }
+      continue;
+    }
+    if (child->type != DOMNodeType::Element) {
+      continue;
+    }
+    if (onlyChild != nullptr) {
+      return nullptr;
+    }
+    onlyChild = child;
+  }
+  return onlyChild;
+}
+
+static bool IsPlainTextWrapperBox(const HTMLBoxAttributes& box) {
+  bool hasFixedBox = (!std::isnan(box.widthPx) || !std::isnan(box.widthPct)) &&
+                     (!std::isnan(box.heightPx) || !std::isnan(box.heightPct));
+  return hasFixedBox && !box.camera.Has() && !BoxHasNonTextVisuals(box);
 }
 
 static bool BoxHasNonTextVisuals(const HTMLBoxAttributes& box) {
@@ -1380,6 +1410,60 @@ Layer* HTMLParserContext::convertTextWrapper(const std::shared_ptr<DOMNode>& ele
   if (layer != nullptr) {
     _textWrapperLayers.insert(layer);
   }
+  return layer;
+}
+
+bool HTMLParserContext::resolveVerticalTextLeaf(const std::shared_ptr<DOMNode>& element,
+                                                const HTMLInheritedStyle& inherited, int depth,
+                                                std::shared_ptr<DOMNode>& leafOut,
+                                                HTMLInheritedStyle& leafStyleOut) {
+  if (element == nullptr || depth > 16) {
+    return false;
+  }
+  auto child = FindSingleElementChild(element);
+  if (child == nullptr || child->findAttribute("id") != nullptr ||
+      child->findAttribute("name") != nullptr ||
+      child->findAttribute("data-pagx-text") != nullptr ||
+      child->findAttribute("data-pagx-text-part") != nullptr) {
+    return false;
+  }
+  HTMLInheritedStyle childStyle = _styleCascade->resolveInheritedStyle(child, inherited);
+  HTMLBoxAttributes childBox = _styleCascade->computeBoxAttributes(child);
+  if (!IsPlainTextWrapperBox(childBox)) {
+    return false;
+  }
+  if (IsContainerTag(child->name)) {
+    return resolveVerticalTextLeaf(child, childStyle, depth + 1, leafOut, leafStyleOut);
+  }
+  if (!IsTextLeafTag(child->name) || !HasOnlyInlineTextDescendants(child)) {
+    return false;
+  }
+  std::string writingMode = ToLower(Trim(childStyle.writingMode));
+  if (writingMode != "vertical-rl" && writingMode != "vertical-lr") {
+    return false;
+  }
+  leafOut = child;
+  leafStyleOut = childStyle;
+  return true;
+}
+
+Layer* HTMLParserContext::convertVerticalTextWrapper(const std::shared_ptr<DOMNode>& element,
+                                                     const HTMLBoxAttributes& box,
+                                                     const HTMLInheritedStyle& inherited) {
+  if (element == nullptr || !IsPlainTextWrapperBox(box)) {
+    return nullptr;
+  }
+  std::shared_ptr<DOMNode> leaf;
+  HTMLInheritedStyle leafStyle;
+  if (!resolveVerticalTextLeaf(element, inherited, 0, leaf, leafStyle)) {
+    return nullptr;
+  }
+  auto* layer = _textFragmentBuilder->convertTextLeaf(element, box, leafStyle, true, leaf);
+  if (layer == nullptr) {
+    return nullptr;
+  }
+  assignElementId(layer, element);
+  _textWrapperLayers.insert(layer);
   return layer;
 }
 

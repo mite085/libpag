@@ -618,6 +618,9 @@ void HTMLTextFragmentBuilder::populateTextHostContents(Layer* textHost,
   // horizontally, wrap on height).
   if (isVertical) {
     textBox->percentHeight = 100.0f;
+    if (!std::isnan(box.widthPx) || !std::isnan(box.widthPct)) {
+      textBox->percentWidth = 100.0f;
+    }
   } else {
     textBox->percentWidth = 100.0f;
   }
