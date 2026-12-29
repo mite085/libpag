@@ -119,6 +119,11 @@ describe('pagxNormalizeProps', () => {
     expect(out).toEqual({ opacity: '1' });
   });
 
+  test('keeps an explicit identity transform stop', () => {
+    const out = pagxNormalizeProps({ opacity: '1', transform: 'none' });
+    expect(out).toEqual({ opacity: '1', transform: 'translate(0px, 0px)' });
+  });
+
   test('folds a box-shadow glow into the filter channel as drop-shadow', () => {
     const out = pagxNormalizeProps({
       opacity: '1',

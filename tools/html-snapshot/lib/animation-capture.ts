@@ -633,9 +633,18 @@ export function pagxNormalizeProps(
   const op = pagxPickProp(raw, 'opacity', 'opacity');
   if (op != null) out['opacity'] = op;
   const tr = pagxPickProp(raw, 'transform', 'transform');
-  if (tr != null && tr !== 'none') {
-    const t = pagxExtractTransform(tr, box);
-    if (t) out['transform'] = t;
+  if (tr != null) {
+    if (tr === 'none') {
+      // A stop that explicitly returns to the identity transform must stay in the keyframe list.
+      // Dropping it makes the importer interpolate across the gap instead of holding the identity
+      // pose, so a stepped move (slide to 0, hold, slide to 60, hold) turns into one long ramp and
+      // the first stop clamps to the wrong position. Emit the same explicit identity the sampled
+      // capture path already pins.
+      out['transform'] = 'translate(0px, 0px)';
+    } else {
+      const t = pagxExtractTransform(tr, box);
+      if (t) out['transform'] = t;
+    }
   }
   const col = pagxPickProp(raw, 'color', 'color');
   if (col != null) out['color'] = col;
