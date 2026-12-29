@@ -1492,8 +1492,7 @@ bool HTMLWriter::canCSS(const std::vector<GeoInfo>& geos, const Fill* fill, cons
     if (fill != nullptr) {
       if (fill->color == nullptr || fill->color->nodeType() != NodeType::SolidColor ||
           fill->fillRule == FillRule::EvenOdd || fill->blendMode != BlendMode::Normal ||
-          stroke->blendMode != BlendMode::Normal ||
-          _ctx->animation.elementIds.count(fill) > 0 ||
+          stroke->blendMode != BlendMode::Normal || _ctx->animation.elementIds.count(fill) > 0 ||
           _ctx->animation.elementIds.count(fill->color) > 0) {
         return false;
       }
@@ -1619,38 +1618,13 @@ void HTMLWriter::renderCSSDiv(HTMLBuilder& out, const GeoInfo& geo, const Fill* 
     isEllipse = true;
   }
 
-  // Use CSS inset:0 when the element fills its parent via constraints (left=0 right=0 top=0
-  // bottom=0), so it adapts to dynamic flex sizing instead of using fixed pixel values. The
-  // shortcut is only safe when the parent container has no padding: CSS inset is measured from
-  // the parent's border box, not its padding box, so `inset:0` would paint into the full box
-  // whereas PAGX expects the stretched rectangle to shrink inside the padded content box. When
-  // the container is padded we fall through to the absolute-pixel branch where
-  // renderPosition/renderSize already reflect the layout-resolved inset geometry.
-  bool parentHasPadding = (geo.parentPadding != nullptr && !geo.parentPadding->isZero());
-  bool fillsParent = false;
-  if (isRect) {
-    auto* r = static_cast<const Rectangle*>(geo.element);
-    fillsParent = !std::isnan(r->left) && FloatNearlyZero(r->left) && !std::isnan(r->right) &&
-                  FloatNearlyZero(r->right) && !std::isnan(r->top) && FloatNearlyZero(r->top) &&
-                  !std::isnan(r->bottom) && FloatNearlyZero(r->bottom);
-  } else {
-    auto* e = static_cast<const Ellipse*>(geo.element);
-    fillsParent = !std::isnan(e->left) && FloatNearlyZero(e->left) && !std::isnan(e->right) &&
-                  FloatNearlyZero(e->right) && !std::isnan(e->top) && FloatNearlyZero(e->top) &&
-                  !std::isnan(e->bottom) && FloatNearlyZero(e->bottom);
-  }
-  if (fillsParent && parentHasPadding) {
-    fillsParent = false;
-  }
-
-  std::string style;
-  if (fillsParent) {
-    style = "position:absolute;inset:0";
-  } else {
-    style = "position:absolute;left:" + CssFloatToString(left + _ctx->savedChildLayerOffsetX) +
-            "px;top:" + CssFloatToString(top + _ctx->savedChildLayerOffsetY) +
-            "px;width:" + CssFloatToString(w) + "px;height:" + CssFloatToString(h) + "px";
-  }
+  // Always write the layout-resolved absolute pixel box instead of `inset:0`. A full-parent
+  // fill comes back from an HTML import with explicit width/height, so emitting `inset:0` only
+  // on the first export would change the same unchanged fill between H1 and H2 forever.
+  std::string style =
+      "position:absolute;left:" + CssFloatToString(left + _ctx->savedChildLayerOffsetX) +
+      "px;top:" + CssFloatToString(top + _ctx->savedChildLayerOffsetY) +
+      "px;width:" + CssFloatToString(w) + "px;height:" + CssFloatToString(h) + "px";
 
   if (isEllipse) {
     style += ";border-radius:50%";
