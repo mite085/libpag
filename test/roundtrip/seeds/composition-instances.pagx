@@ -19,6 +19,7 @@
   </Layer>
   <Layer name="徽章实例组" left="0" right="0" top="0" bottom="0">
     <Layer name="徽章实例一" x="30" y="30" composition="@badge"/>
-    <Layer name="徽章实例二" x="110" y="30" composition="@badge" matrix="1.5,0,0,1.5,0,0"/>
+    <!-- PAGX ignores x/y when matrix is present, so the scaled instance uses left/top instead. -->
+    <Layer name="徽章实例二" left="110" top="30" composition="@badge" matrix="1.5,0,0,1.5,0,0"/>
   </Layer>
 </pagx>
