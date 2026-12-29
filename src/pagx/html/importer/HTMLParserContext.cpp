@@ -834,6 +834,27 @@ bool IsShellMetadataElement(const std::shared_ptr<DOMNode>& node) {
   return false;
 }
 
+// A `<svg>` whose element children are all resource/metadata subtrees paints nothing by itself.
+// The HTML exporter emits exactly such a root-level holder for shared `<defs>` referenced by
+// `<use>` / `url(#...)`, and snapshot preserves it. Converting it as content would mint an
+// invisible Layer subtree that then keeps changing shape across export/snapshot/import rounds.
+// Shared defs remain available to real consumers because `collectSharedDefs` indexes the whole
+// DOM independently of layer conversion.
+bool IsResourceOnlySvg(const std::shared_ptr<DOMNode>& svg) {
+  for (auto child = svg->getFirstChild(); child; child = child->getNextSibling()) {
+    if (child->type != DOMNodeType::Element) {
+      continue;
+    }
+    const std::string& tag = child->name;
+    if (tag == "defs" || tag == "title" || tag == "desc" || tag == "metadata" || tag == "style" ||
+        tag == "script") {
+      continue;
+    }
+    return false;
+  }
+  return true;
+}
+
 // Returns the only non-metadata element child when it carries the expected reserved marker name,
 // otherwise nullptr. Non-empty stray text also disqualifies the fast path.
 std::shared_ptr<DOMNode> FindMarkedShellChild(const std::shared_ptr<DOMNode>& parent,
@@ -1072,6 +1093,9 @@ Layer* HTMLParserContext::convertElement(const std::shared_ptr<DOMNode>& element
     return layer;
   }
   if (tag == "svg") {
+    if (IsResourceOnlySvg(element)) {
+      return nullptr;
+    }
     HTMLBoxAttributes box = _styleCascade->computeBoxAttributes(element);
     attachParentCamera(element, inherited);
     return _layerBuilder->wrapForMargin(convertInlineSvg(element, box, inherited), box);
@@ -1258,9 +1282,37 @@ static bool TryFoldAnchoredTextHost(Layer* host) {
   return true;
 }
 
+// Snapshot wraps the exporter's shared-defs `<svg>` in a plain positioned div. Once the SVG itself
+// is recognized as resource-only, that wrapper has no paint, layout, transform or identity of its
+// own and no other content, so keeping it would leave a permanent empty Layer behind.
+static bool IsResourceOnlySvgWrapper(const std::shared_ptr<DOMNode>& element,
+                                     const HTMLBoxAttributes& box) {
+  if (BoxHasNonTextVisuals(box) || box.camera.Has() || element->findAttribute("id") != nullptr ||
+      element->findAttribute("name") != nullptr) {
+    return false;
+  }
+  bool foundSvg = false;
+  for (auto child = element->getFirstChild(); child; child = child->getNextSibling()) {
+    if (child->type == DOMNodeType::Text) {
+      if (!Trim(child->name).empty()) {
+        return false;
+      }
+      continue;
+    }
+    if (child->type != DOMNodeType::Element || child->name != "svg" || !IsResourceOnlySvg(child)) {
+      return false;
+    }
+    foundSvg = true;
+  }
+  return foundSvg;
+}
+
 Layer* HTMLParserContext::convertContainer(const std::shared_ptr<DOMNode>& element,
                                            const HTMLBoxAttributes& box,
                                            const HTMLInheritedStyle& inherited, int depth) {
+  if (IsResourceOnlySvgWrapper(element, box)) {
+    return nullptr;
+  }
   bool hasBgVisuals = HTMLLayerBuilder::hasBackgroundVisuals(box);
   bool needsInner = hasBgVisuals && HTMLLayerBuilder::requiresInnerHost(box);
 
