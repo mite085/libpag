@@ -50,6 +50,11 @@ bool ExtractAbsoluteBox(const PropertyMap& props, ChildBox& out) {
   if (!rightVal.empty()) return false;
   if (!bottomVal.empty()) return false;
   if (!LookupProperty(props, "flex").empty()) return false;
+  // A transformed child is laid out by its box but painted at its transformed visual extent, so
+  // the layout-box spacing / alignment measured below would not describe what the user sees.
+  // Leaving the container absolute keeps the transform's own coordinate space intact.
+  auto transformVal = ToLower(Trim(LookupProperty(props, "transform")));
+  if (!transformVal.empty() && transformVal != "none") return false;
   float left = 0.0f;
   float top = 0.0f;
   float width = 0.0f;
