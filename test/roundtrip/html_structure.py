@@ -352,25 +352,19 @@ def _selector_specificity(selector: str):
     tag = ""
     classes: list[str] = []
     ident = ""
-    token = ""
+    buffer = ""
+    kind = "tag"
     parts: list[tuple[str, str]] = []
     for ch in selector:
         if ch in ".#":
-            if token:
-                parts.append(("tag", token))
-                token = ""
-            parts.append((ch, ""))
-            token = ""
+            if buffer:
+                parts.append((kind, buffer))
+                buffer = ""
+            kind = ch
         else:
-            if parts and parts[-1][0] in ".#":
-                kind, _ = parts[-1]
-                parts[-1] = (kind, token + ch)
-            elif parts and parts[-1][0] == "tag":
-                parts[-1] = ("tag", parts[-1][1] + ch)
-            else:
-                token += ch
-                parts.append(("tag", ""))
-    parts = [(kind, value) for kind, value in parts if value]
+            buffer += ch
+    if buffer:
+        parts.append((kind, buffer))
     for kind, value in parts:
         if kind == "tag":
             tag = value.lower()
@@ -378,6 +372,8 @@ def _selector_specificity(selector: str):
             classes.append(value)
         elif kind == "#":
             ident = value
+    if not (tag or classes or ident):
+        return None
     return (tag, classes, ident)
 
 
