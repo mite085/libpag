@@ -41,7 +41,6 @@
 #include "pagx/nodes/SolidColor.h"
 #include "pagx/nodes/Stroke.h"
 #include "pagx/nodes/Text.h"
-#include "pagx/nodes/TextBox.h"
 #include "pagx/types/PathVerb.h"
 #include "pagx/utils/ImportFormat.h"
 #include "pagx/utils/LayerTransformUtils.h"
@@ -1435,14 +1434,6 @@ bool CanAbsorbFillingChild(const Layer* parent, const Layer* child,
   if (!child->children.empty()) {
     return false;  // only leaf payload wrappers; child layers would need layout re-parenting
   }
-  if (!parent->matrix.isIdentity() || !parent->matrix3D.isIdentity()) {
-    for (const auto* element : child->contents) {
-      if (element != nullptr &&
-          (element->nodeType() == NodeType::Text || element->nodeType() == NodeType::TextBox)) {
-        return false;  // keep the text host boundary under a transformed parent for export parity
-      }
-    }
-  }
   if (parent->composition != nullptr || !parent->compositionFilePath.empty() ||
       parent->externalDoc != nullptr) {
     return false;  // a composition-backed layer renders its comp, not its own contents/children
@@ -1500,16 +1491,11 @@ void AbsorbFillingChild(Layer* parent, Layer* child) {
   if (LayerHasUnresolvedImport(child)) {
     parent->importDirective = child->importDirective;
   }
-  auto it = std::find(parent->children.begin(), parent->children.end(), child);
-  if (it != parent->children.end()) {
-    parent->children.erase(it);
-  }
-  if (parent->children.empty()) {
-    parent->layout = LayoutMode::None;
-    parent->gap = 0.0f;
-    parent->alignment = Alignment::Stretch;
-    parent->arrangement = Arrangement::Start;
-  }
+  parent->children.clear();
+  parent->layout = LayoutMode::None;
+  parent->gap = 0.0f;
+  parent->alignment = Alignment::Stretch;
+  parent->arrangement = Arrangement::Start;
 }
 
 // The parent is a pure shell (all attributes default, no contents), so it contributes nothing and
@@ -1541,51 +1527,6 @@ bool CanDropShellParent(const Layer* parent, const Layer* child,
   return true;
 }
 
-// A positioned TextBox wrapper inside a decorated container carries no paint or effects of its own.
-// Folding it into the parent's contents with edge constraints reproduces the direct TextBox shape
-// and keeps a re-imported container from gaining a wrapper layer per round trip.
-bool CanFoldPositionedTextBoxChild(const Layer* parent, const Layer* child) {
-  if (parent == nullptr || child == nullptr || parent->contents.empty() ||
-      parent->layout != LayoutMode::None || parent->mask != nullptr || parent->hasScrollRect ||
-      parent->clipToBounds || std::isnan(parent->width) || std::isnan(parent->height)) {
-    return false;
-  }
-  if (!child->children.empty() || !child->styles.empty() || !child->filters.empty() ||
-      child->composition != nullptr || !child->compositionFilePath.empty() ||
-      child->externalDoc != nullptr || !child->timelines.empty() || !child->name.empty() ||
-      !child->id.empty() || child->mask != nullptr || child->hasScrollRect || child->clipToBounds ||
-      child->alpha != 1.0f || child->blendMode != BlendMode::Normal ||
-      !child->matrix.isIdentity() || !child->matrix3D.isIdentity() ||
-      child->layout != LayoutMode::None || child->contents.size() != 1 ||
-      child->contents[0] == nullptr || child->contents[0]->nodeType() != NodeType::TextBox) {
-    return false;
-  }
-  if (std::isnan(child->width) || std::isnan(child->height) || std::isnan(child->left) ||
-      std::isnan(child->top) || !std::isnan(child->right) || !std::isnan(child->bottom)) {
-    return false;
-  }
-  if (!child->contents[0]->id.empty()) {
-    return false;
-  }
-  return parent->width - child->left - child->width >= -0.5f &&
-         parent->height - child->top - child->height >= -0.5f;
-}
-
-void FoldPositionedTextBoxChild(Layer* parent, Layer* child) {
-  auto* textBox = static_cast<TextBox*>(child->contents[0]);
-  textBox->left = child->left;
-  textBox->top = child->top;
-  textBox->right = parent->width - child->left - child->width;
-  textBox->bottom = parent->height - child->top - child->height;
-  textBox->width = NAN;
-  textBox->height = NAN;
-  textBox->percentWidth = NAN;
-  textBox->percentHeight = NAN;
-  parent->contents.push_back(textBox);
-  child->contents.clear();
-  parent->children.clear();
-}
-
 // Recursively collapse single-child nests in `layers`. Children are processed first (bottom-up), so
 // a fully-collapsed child is seen when its parent is considered; the per-layer while-loop then
 // collapses multi-level nests in one pass.
@@ -1595,16 +1536,6 @@ bool CollapseSingleChildLayersInList(std::vector<Layer*>& layers,
   for (size_t i = 0; i < layers.size(); i++) {
     Layer* layer = layers[i];
     changed |= CollapseSingleChildLayersInList(layer->children, maskRefs);
-    // A leading anonymous fill child paints the parent's background even when sibling layers
-    // follow it (the HTML importer emits a layer's solid background as such a child). Absorb it
-    // into the parent's own contents so repeated round-trips do not keep a permanent helper Layer.
-    if (!layer->children.empty() && layer->layout == LayoutMode::None) {
-      Layer* background = layer->children.front();
-      if (!background->includeInLayout && CanAbsorbFillingChild(layer, background, maskRefs)) {
-        AbsorbFillingChild(layer, background);
-        changed = true;
-      }
-    }
     while (layer->children.size() == 1) {
       Layer* child = layer->children[0];
       if (CanDropShellParent(layer, child, maskRefs)) {
@@ -1619,11 +1550,6 @@ bool CollapseSingleChildLayersInList(std::vector<Layer*>& layers,
         continue;
       }
       break;
-    }
-    if (layer->children.size() == 1 &&
-        CanFoldPositionedTextBoxChild(layer, layer->children.front())) {
-      FoldPositionedTextBoxChild(layer, layer->children.front());
-      changed = true;
     }
   }
   return changed;
