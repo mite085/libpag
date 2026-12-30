@@ -2112,6 +2112,67 @@ CLI_TEST(PAGXOptimizerTest, CollapseAbsorbsFillingChild) {
   EXPECT_EQ(parent->contents[1]->nodeType(), NodeType::Fill);
 }
 
+// A leading anonymous fill child still paints the parent's background when a sibling layer
+// follows it. Absorbing it must keep the sibling in order and preserve the parent's own frame.
+CLI_TEST(PAGXOptimizerTest, CollapseAbsorbsLeadingFillingChildWithSibling) {
+  auto doc = PAGXDocument::Make(100, 100);
+  auto* parent = AddTopLayer(doc.get());
+  parent->width = 40;
+  parent->height = 30;
+  auto* background = doc->makeNode<Layer>();
+  background->width = 40;
+  background->height = 30;
+  background->includeInLayout = false;
+  AddRectFill(doc.get(), background, 40, 30);
+  auto* sibling = doc->makeNode<Layer>();
+  sibling->width = 10;
+  sibling->height = 10;
+  sibling->left = 5;
+  sibling->top = 5;
+  sibling->includeInLayout = false;
+  AddRectFill(doc.get(), sibling, 10, 10);
+  parent->children.push_back(background);
+  parent->children.push_back(sibling);
+
+  OptimizeWithOptions(doc.get(), CollapseOnly());
+
+  ASSERT_EQ(parent->children.size(), 1u);
+  EXPECT_EQ(parent->children.front(), sibling);
+  ASSERT_EQ(parent->contents.size(), 2u);
+  EXPECT_FLOAT_EQ(parent->width, 40.0f);
+  EXPECT_FLOAT_EQ(parent->height, 30.0f);
+}
+
+// A trailing filling child must not be absorbed: moving its paint into the parent's contents would
+// reorder it behind the earlier sibling.
+CLI_TEST(PAGXOptimizerTest, CollapseKeepsTrailingFillingChildWithSibling) {
+  auto doc = PAGXDocument::Make(100, 100);
+  auto* parent = AddTopLayer(doc.get());
+  parent->width = 40;
+  parent->height = 30;
+  auto* sibling = doc->makeNode<Layer>();
+  sibling->width = 10;
+  sibling->height = 10;
+  sibling->left = 5;
+  sibling->top = 5;
+  sibling->includeInLayout = false;
+  AddRectFill(doc.get(), sibling, 10, 10);
+  auto* background = doc->makeNode<Layer>();
+  background->width = 40;
+  background->height = 30;
+  background->includeInLayout = false;
+  AddRectFill(doc.get(), background, 40, 30);
+  parent->children.push_back(sibling);
+  parent->children.push_back(background);
+
+  OptimizeWithOptions(doc.get(), CollapseOnly());
+
+  ASSERT_EQ(parent->children.size(), 2u);
+  EXPECT_EQ(parent->children[0], sibling);
+  EXPECT_EQ(parent->children[1], background);
+  EXPECT_TRUE(parent->contents.empty());
+}
+
 // A shell parent (all attributes default, no contents) is dropped in favour of its only child,
 // which carries the real frame.
 CLI_TEST(PAGXOptimizerTest, CollapseDropsShellParent) {
