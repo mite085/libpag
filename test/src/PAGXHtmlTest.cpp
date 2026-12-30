@@ -1105,6 +1105,45 @@ CLI_TEST(PAGXHtmlTest, PlainStrokedEllipseKeepsTheEllipseElement) {
   EXPECT_EQ(html.find("stroke-width"), std::string::npos);
 }
 
+// Primitives flattened from an identity-transform Group keep their native SVG element, while a
+// dash-contoured ellipse still takes the top-started path so the dash seam stays aligned with PAGX.
+CLI_TEST(PAGXHtmlTest, IdentityGroupEllipseKeepsNativeShapeAndDashStart) {
+  auto html = LoadXMLAndConvert(R"(
+    <pagx width="200" height="200">
+      <Layer width="200" height="200">
+        <Group>
+          <Rectangle position="40,40" size="40,40"/>
+          <Ellipse position="100,40" size="40,40"/>
+          <Fill color="#DBEAFE"/>
+        </Group>
+        <Group>
+          <Ellipse position="140,140" size="40,40"/>
+          <Stroke color="#000000" width="4" dashes="10,6"/>
+        </Group>
+      </Layer>
+    </pagx>)");
+  ASSERT_FALSE(html.empty());
+  EXPECT_NE(html.find("<rect x=\"20\" y=\"20\" width=\"40\" height=\"40\""), std::string::npos)
+      << html;
+  EXPECT_NE(html.find("<ellipse cx=\"100\" cy=\"40\" rx=\"20\" ry=\"20\""), std::string::npos)
+      << html;
+  auto tag = FindTagContaining(html, "stroke-dasharray");
+  ASSERT_FALSE(tag.empty());
+  EXPECT_EQ(tag.find("<ellipse"), std::string::npos);
+  ASSERT_NE(tag.find("<path"), std::string::npos);
+  auto d = FindAttribute(tag, "d");
+  ASSERT_FALSE(d.empty());
+  auto path = pagx::PathDataFromSVGString(d);
+  ASSERT_GE(path.verbs().size(), 4u);
+  ASSERT_GE(path.points().size(), 4u);
+  EXPECT_EQ(path.verbs()[0], pagx::PathVerb::Move);
+  EXPECT_EQ(path.verbs()[1], pagx::PathVerb::Cubic);
+  EXPECT_NEAR(path.points()[0].x, 140.0f, 0.01f);
+  EXPECT_NEAR(path.points()[0].y, 120.0f, 0.01f);
+  EXPECT_NEAR(path.points()[3].x, 160.0f, 0.01f);
+  EXPECT_NEAR(path.points()[3].y, 140.0f, 0.01f);
+}
+
 // A reversed rounded rectangle starts at the right edge's upper tangent and rounds the top-right
 // corner counter-clockwise before walking the top edge towards the left. Reordering the edges
 // without reordering the corners would keep the sweep flag of a clockwise traversal, which turns
@@ -8214,9 +8253,19 @@ CLI_TEST(PAGXHtmlTest, MergedSvgKeepsGradientGeometryOfEachDraw) {
       << mergedHtml;
   EXPECT_NE(mergedHtml.find("x1=\"0\" y1=\"1\" x2=\"1\" y2=\"0\""), std::string::npos)
       << mergedHtml;
-  // The shapes themselves keep their geometry.
-  EXPECT_NE(mergedHtml.find("d=\"M100 40L100 80L40 80L40 40Z\""), std::string::npos) << mergedHtml;
-  EXPECT_NE(singleHtml.find("d=\"M100 40L100 80L40 80L40 40Z\""), std::string::npos) << singleHtml;
+  // The shapes themselves keep their geometry as native primitives.
+  EXPECT_NE(mergedHtml.find("<rect x=\"40\" y=\"40\" width=\"60\" height=\"40\""),
+            std::string::npos)
+      << mergedHtml;
+  EXPECT_NE(singleHtml.find("<rect x=\"40\" y=\"40\" width=\"60\" height=\"40\""),
+            std::string::npos)
+      << singleHtml;
+  EXPECT_NE(mergedHtml.find("<ellipse cx=\"190\" cy=\"110\" rx=\"20\" ry=\"15\""),
+            std::string::npos)
+      << mergedHtml;
+  EXPECT_NE(singleHtml.find("<ellipse cx=\"190\" cy=\"110\" rx=\"20\" ry=\"15\""),
+            std::string::npos)
+      << singleHtml;
 }
 
 CLI_TEST(PAGXHtmlTest, GroupAnimatedTransformMatchesStaticMatrix) {

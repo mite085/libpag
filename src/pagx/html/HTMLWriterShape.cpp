@@ -2254,7 +2254,12 @@ void HTMLWriter::emitSVGContent(HTMLBuilder& out, const std::vector<GeoInfo>& ge
                                       !FloatNearlyZero(authoredTrim->offset) ||
                                       _ctx->animation.elementIds.count(authoredTrim) > 0);
     }
-    if (!g.modifiedPathData.empty()) {
+    // A primitive flattened out of an identity-transform Group keeps its native element when the
+    // contour start is unobserved: `<rect>`/`<ellipse>` render the same box, while trim/dash and
+    // animated contours still take the switch path below so the native start point is preserved.
+    bool keepIdentityPrimitive = g.identityGroupGeometry && geoAnimId.empty() &&
+                                 (g.type == NodeType::Rectangle || g.type == NodeType::Ellipse);
+    if (!g.modifiedPathData.empty() && !keepIdentityPrimitive) {
       out.openTag("path");
       if (!geoAnimId.empty()) {
         out.addAttr("id", geoAnimId);
