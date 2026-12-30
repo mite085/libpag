@@ -48,29 +48,29 @@ P<n>.pagx --export--> H<n>.html --snapshot--> H<n>.subset.html
 
 ## 章节与目录
 
-`manifest.json` 的 `chapters` 定义章节顺序与标题，每个 seed 的 `category` 字段归属章节。当前：第 1 章为整体（文档壳 / 纯色背景 / 画布裁剪），其后按文字、描边/遮罩/裁剪/渐变、图片与 SVG、组合变换/实例/Repeater、滤镜与阴影、布局/边框/滚动裁剪、动画与 3D 分章；报告头部自动生成章节目录并锚点跳转。
+`manifest.json` 的 `chapters` 定义章节顺序与标题，每个用例的 `category` 字段归属章节。当前：第 1 章为整体（文档壳 / 纯色背景 / 画布裁剪），其后按文字、描边/遮罩/裁剪/渐变、图片与 SVG、组合变换/实例/Repeater、滤镜与阴影、布局/边框/滚动裁剪、动画与 3D 分章；报告头部自动生成章节目录并锚点跳转。
 
 ## 用例
 
-`manifest.json` 当前包含：
+`manifest.json` 直接引用现有资源目录中的用例（外壳/背景、文字、图片/SVG、遮罩/描边/裁剪/渐变、Group/Composition/Repeater、阴影/滤镜/scrollRect/flex、3D 与动画），不再在评测目录下维护独立的种子副本：
 
-- `seeds/` 下 24 个手写 PAGX 种子：外壳/纯色背景、文字（单行/富文本/竖排）、图片/SVG、遮罩/描边/裁剪/渐变、Group/Composition/Repeater、阴影/滤镜/scrollRect/flex、3D 与动画目标。
-- 5 个既有资源动画（`resources/pagx_to_html/animations/...`）：边界循环/重复关键帧/once 延迟/长时轴短缓动/matrix anchor。
-- 3 个既有资源静态稿（描边、裁剪遮罩、富文本）与 4 个既有 HTML 样例（`resources/html/...`，支持 HTML 种子：先 snapshot+import 得 `P1`）。
-- 通过 `--only <substr>` 可以只跑一个子集。
+- `resources/pagx_to_html/*.pagx` 与 `resources/pagx_to_html/unit/*.pagx`：静态 PAGX 机制用例；未覆盖的聚焦用例集中在 `unit/`（`solid_card`、`four_cards`、`two_solid_layers`、`two_fills`、`full_size_panel`、`clip_rounded_overflow`、`flex_bordered`、`shared_defs_gradient`）。
+- `resources/pagx_to_html/animations/...`：边界循环/重复关键帧/once 延迟/长时轴短缓动/matrix anchor、`x` / `matrix3D` / Repeater copies 动画等。
+- `resources/html/...`：既有 HTML 样例（先 snapshot+import 得 `P1`）。
+- 通过 `--only <substr>` 或直接传 id 可以只跑一个子集。
 
 ## 运行
 
 依赖：构建好的 `cmake-build-debug/pagx`、Node（`tools/html-snapshot` 依赖已装）、Python Pillow/NumPy。
 
 ```bash
-python3 test/roundtrip/roundtrip.py --concurrency 4
-python3 test/roundtrip/roundtrip.py solid-card res-anim-boundary-loop
-python3 test/roundtrip/roundtrip.py --only text --no-render
-python3 test/roundtrip/roundtrip.py --rounds 3 --times 0,0.5,1.0,1.5
+tools/html-snapshot/eval-roundtrip/run.sh --concurrency 4
+tools/html-snapshot/eval-roundtrip/run.sh solid-card res-anim-boundary-loop
+tools/html-snapshot/eval-roundtrip/run.sh --only text --no-render
+tools/html-snapshot/eval-roundtrip/run.sh --rounds 3 --times 0,0.5,1.0,1.5
 ```
 
-输出默认在 `test/out/roundtrip/`，打开 `test/out/roundtrip/index.html` 即可对比演化过程。
+输出默认在 `tools/html-snapshot/eval-roundtrip/out/current/`，打开其中的 `index.html` 即可对比演化过程。
 
 ## 口径说明
 

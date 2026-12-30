@@ -18,10 +18,10 @@ It produces two axes of information:
    Effect differences are summarized as tags, not rendered in the report.
 
 Usage:
-    python3 test/roundtrip/roundtrip.py
-    python3 test/roundtrip/roundtrip.py solid-card res-anim-boundary-loop
-    python3 test/roundtrip/roundtrip.py --rounds 3 --concurrency 4
-    python3 test/roundtrip/roundtrip.py --only text --no-render
+    python3 tools/html-snapshot/eval-roundtrip/roundtrip.py
+    python3 tools/html-snapshot/eval-roundtrip/roundtrip.py solid-card res-anim-boundary-loop
+    python3 tools/html-snapshot/eval-roundtrip/roundtrip.py --rounds 3 --concurrency 4
+    python3 tools/html-snapshot/eval-roundtrip/roundtrip.py --only text --no-render
 """
 
 from __future__ import annotations
@@ -38,9 +38,9 @@ import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 HERE = Path(__file__).resolve().parent
-DEFAULT_OUT = ROOT / "test" / "out" / "roundtrip"
+DEFAULT_OUT = HERE / "out" / "current"
 DEFAULT_MANIFEST = HERE / "manifest.json"
 DEFAULT_FRAME_FRACTIONS = (0.0, 0.25, 0.5, 0.75, 0.999)
 
