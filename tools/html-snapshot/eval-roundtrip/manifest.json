@@ -1,361 +1,286 @@
 {
   "schema": "roundtrip-eval-manifest-v1",
-  "description": "Seeds for evaluating repeated PAGX -> HTML -> snapshot -> PAGX -> HTML round-trips. Metrics: effect consistency and HTML structure tier (depth / content / identity).",
+  "description": "Focused PAGX <-> HTML round-trip regression set: severe inflation/shrink/error representatives selected from the full resources sweep (1115 cases).",
   "seeds": [
     {
-      "id": "solid-card",
-      "file": "resources/pagx_to_html/unit/solid_card.pagx",
-      "description": "Two plain Layers with one solid fill; no text, SVG, or animation.",
-      "anchors": {
-        "card_fill": "//Fill[@color='#123456']"
-      },
-      "expect": {
-        "layers": [
-          2,
-          2,
-          2,
-          2
-        ]
-      },
-      "family": "shell-background",
+      "id": "html-corpus-generated-tech-glm5v-turbo-page-010",
+      "file": "resources/html/corpus/generated/tech-glm5v turbo/page-010.html",
+      "family": "res-html",
       "source": "resources",
+      "description": "[S0 阻断] import 产出非法 XML（height='100%' 被写成 height['100%']），resolve 失败；代表同页 010..015 共 6 例",
       "category": "overall"
     },
     {
-      "id": "four-cards",
-      "file": "resources/pagx_to_html/unit/four_cards.pagx",
-      "description": "Four cards with text, rounded fills, inside strokes and icon fade-in loops.",
-      "anchors": {
-        "alpha_title": "//Text[@text='Alpha']",
-        "icon_fills": "//Fill[@color='#17705B']"
-      },
-      "expect": {
-        "layers": [
-          19,
-          47,
-          67,
-          87
-        ],
-        "anchors": {
-          "alpha_title": [
-            5,
-            7,
-            9,
-            11
-          ]
-        }
-      },
-      "family": "text-card-composite",
+      "id": "html-animations-css-30_chat_conversation",
+      "file": "resources/html/animations/css/30_chat_conversation.html",
+      "family": "res-html",
       "source": "resources",
-      "category": "text"
+      "description": "[S1 逐轮膨胀·CSS 动画] CSS 动画 + SVG filter 链每轮增删；深度 11→23、行 258→454、PAGX 24→51",
+      "category": "animation-3d"
     },
     {
-      "id": "text-vertical",
-      "file": "resources/pagx_to_html/text_writing_mode.pagx",
-      "description": "Existing resource: vertical writingMode TextBox with paragraph alignment.",
-      "anchors": {
-        "vertical_text": "//Text[@text='竖排文字测试']"
-      },
-      "family": "text",
+      "id": "html-animations-css-39_dropdown_menu",
+      "file": "resources/html/animations/css/39_dropdown_menu.html",
+      "family": "res-html",
       "source": "resources",
-      "category": "text"
+      "description": "[S1 逐轮膨胀·CSS 动画] CSS 动画 DOM/体积膨胀最大；行 415→920、体积 12→32KB、深度 14→23",
+      "category": "animation-3d"
     },
     {
-      "id": "alt-image",
-      "file": "resources/pagx_to_html/image_external_and_base64.pagx",
-      "description": "Existing resource: ImagePattern letterBox with external and base64 images.",
-      "anchors": {
-        "photo_pattern": "//ImagePattern[@image='@photo']"
-      },
-      "family": "image-svg",
+      "id": "html-animations-css-31_weather_rain",
+      "file": "resources/html/animations/css/31_weather_rain.html",
+      "family": "res-html",
       "source": "resources",
-      "category": "image-svg"
+      "description": "[S1 逐轮膨胀·CSS 动画/渐变] CSS 动画 + 线性渐变停靠点每轮复制（PAGX ColorStop 16→40）；深度 6→15",
+      "category": "animation-3d"
     },
     {
-      "id": "alt-svg",
-      "file": "resources/pagx_to_html/geometry_path.pagx",
-      "description": "Existing resource: vector Path rendered as inline SVG.",
-      "anchors": {
-        "svg_path": "//Path"
-      },
-      "family": "image-svg",
+      "id": "html-animations-svg-08_svg_timing_ease_in_out",
+      "file": "resources/html/animations/svg/08_svg_timing_ease_in_out.html",
+      "family": "res-html",
       "source": "resources",
-      "category": "image-svg"
+      "description": "[S1 逐轮膨胀·SVG 动画] SVG 动画每轮 +3 层包装（9→18），代表同族 12 个全红 SVG 动画",
+      "category": "animation-3d"
     },
     {
-      "id": "clip-rounded-overflow",
-      "file": "resources/pagx_to_html/unit/clip_rounded_overflow.pagx",
-      "description": "Family 3: rounded host with clipToBounds=true clipping an oversized child; no text, no animation.",
-      "anchors": {
-        "clipped_child": "//Layer[@clipToBounds='true']"
-      },
-      "family": "mask-stroke-clip",
+      "id": "html-animations-gsap-16_gsap_marquee_gallery",
+      "file": "resources/html/animations/gsap/16_gsap_marquee_gallery.html",
+      "family": "res-html",
       "source": "resources",
+      "description": "[S1 逐轮膨胀·GSAP] GSAP 动画包装/元素每轮增长；深度 15→18、元素 129→187，动画效果红",
+      "category": "animation-3d"
+    },
+    {
+      "id": "html-animations-anime-js-12_anime_bouncing_dots",
+      "file": "resources/html/animations/anime-js/12_anime_bouncing_dots.html",
+      "family": "res-html",
+      "source": "resources",
+      "description": "[S1 逐轮膨胀·anime.js] anime.js 动画每轮 +1 深度/+5 元素；8→11 深度、23→38 元素",
+      "category": "animation-3d"
+    },
+    {
+      "id": "html-animations-css-38_fab_speed_dial",
+      "file": "resources/html/animations/css/38_fab_speed_dial.html",
+      "family": "res-html",
+      "source": "resources",
+      "description": "[S1 缩减/振荡·CSS 动画] 首轮行 173→608（3.5×）后元素 45→24→45 振荡；深 8→7→7→7",
+      "category": "animation-3d"
+    },
+    {
+      "id": "pagx-animations-composite-30_filter_chain_interleaved",
+      "file": "resources/pagx_to_html/animations/composite/30_filter_chain_interleaved.pagx",
+      "family": "res-pagx",
+      "source": "resources",
+      "description": "[S1 逐轮膨胀·滤镜动画] 滤镜链动画每轮 +4 深度/+11 div；PAGX 4→19→30→41，深度 7→18",
+      "category": "animation-3d"
+    },
+    {
+      "id": "pagx-animations-composite-08_filter_chain",
+      "file": "resources/pagx_to_html/animations/composite/08_filter_chain.pagx",
+      "family": "res-pagx",
+      "source": "resources",
+      "description": "[S2 后两轮变红·滤镜动画] 动画帧差逐轮变差 29108→43706，最后一轮由黄转红（7→8 深度）",
+      "category": "animation-3d"
+    },
+    {
+      "id": "pagx-animations-text-01_text_modifier_fill_color",
+      "file": "resources/pagx_to_html/animations/text/01_text_modifier_fill_color.pagx",
+      "family": "res-pagx",
+      "source": "resources",
+      "description": "[S1 逐轮膨胀·文本动画] 文本动画每轮 +2 深度/+4 div；深度 5→12、PAGX 2→17，id 与关键帧组抖动",
+      "category": "animation-3d"
+    },
+    {
+      "id": "pagx-animations-text-10_text_x",
+      "file": "resources/pagx_to_html/animations/text/10_text_x.pagx",
+      "family": "res-pagx",
+      "source": "resources",
+      "description": "[S1 逐轮膨胀·文本动画+身份] 文本动画每轮 +2 深度，且首轮回导丢失用户 id `word`；4→10 深度",
+      "category": "animation-3d"
+    },
+    {
+      "id": "pagx-animations-easing-01_selector_ease_in",
+      "file": "resources/pagx_to_html/animations/easing/01_selector_ease_in.pagx",
+      "family": "res-pagx",
+      "source": "resources",
+      "description": "[S2 后两轮红·缓动动画] selector 缓动/cubic-bezier：深度 5→9、元素 9→22，丢 `waveSel_g*` id、关键帧 4→1 组；静态与动画红",
+      "category": "animation-3d"
+    },
+    {
+      "id": "pagx-animations-gradient-02_radial_radius",
+      "file": "resources/pagx_to_html/animations/gradient/02_radial_radius.pagx",
+      "family": "res-pagx",
+      "source": "resources",
+      "description": "[S2 后两轮红·渐变动画] 径向渐变半径动画：结构 rrg（后两轮仍红），静态/动画效果均红",
+      "category": "animation-3d"
+    },
+    {
+      "id": "pagx-animations-geometry-17_polystar_position_x",
+      "file": "resources/pagx_to_html/animations/geometry/17_polystar_position_x.pagx",
+      "family": "res-pagx",
+      "source": "resources",
+      "description": "[S1/H1 膨胀+动画变差·几何动画] H1 深度 5→8/+3 div，动画帧差 105→15729（maxΔ 2→243），静态/动画红",
+      "category": "animation-3d"
+    },
+    {
+      "id": "pagx-painter_stroke",
+      "file": "resources/pagx_to_html/painter_stroke.pagx",
+      "family": "res-pagx",
+      "source": "resources",
+      "description": "[S1 逐轮膨胀·渐变描边] 渐变描边回落 inline SVG，每轮 +3 深度/+3 div、`use`↔`path` 互换，丢 p0/p1/grad0；10→19 深度",
       "category": "stroke-mask-clip"
     },
     {
-      "id": "shared-defs-gradient",
-      "file": "resources/pagx_to_html/unit/shared_defs_gradient.pagx",
-      "description": "Family 3: two fills sharing one LinearGradient resource via @sharedGrad; no text, no animation.",
-      "anchors": {
-        "grad_fills": "//Fill[@color='@sharedGrad']"
-      },
-      "family": "mask-stroke-clip",
+      "id": "pagx-modifier_trim_continuous",
+      "file": "resources/pagx_to_html/modifier_trim_continuous.pagx",
+      "family": "res-pagx",
       "source": "resources",
+      "description": "[S1 逐轮膨胀·Trim+渐变] TrimPath+渐变+虚线，每轮 +12 div；PAGX 9→100、深度 6→14、行 229→423",
       "category": "stroke-mask-clip"
     },
     {
-      "id": "group-simple",
-      "file": "resources/pagx_to_html/group.pagx",
-      "description": "Existing resource: transformed Group with anchor, rotation, scale, skew and alpha.",
-      "anchors": {
-        "group_rect": "//Group/Rectangle"
-      },
-      "family": "group-instance-repeater",
+      "id": "pagx-color_radial_gradient",
+      "file": "resources/pagx_to_html/color_radial_gradient.pagx",
+      "family": "res-pagx",
       "source": "resources",
-      "category": "group-repeater"
+      "description": "[S1 缩减/振荡·渐变] SVG 与 div 每轮互切（深度 9→8→9→8、元素 34→24→30→24），静态红 42%",
+      "category": "stroke-mask-clip"
     },
     {
-      "id": "composition-instances",
-      "file": "resources/pagx_to_html/resource_composition.pagx",
-      "description": "Existing resource: one Composition mounted by two Layers with different transforms.",
-      "anchors": {
-        "instances": "//Layer[@composition='@badge']"
-      },
-      "family": "group-instance-repeater",
-      "source": "resources",
-      "category": "group-repeater"
-    },
-    {
-      "id": "repeater-static",
-      "file": "resources/pagx_to_html/repeater.pagx",
-      "description": "Existing resource: static Repeater copies with alpha fade.",
-      "anchors": {
-        "repeater_rect": "//Repeater/../Rectangle"
-      },
-      "family": "group-instance-repeater",
-      "source": "resources",
-      "category": "group-repeater"
-    },
-    {
-      "id": "repeater-anim-copies",
-      "file": "resources/pagx_to_html/animations/modifier/03_repeater_copies.pagx",
-      "description": "Existing resource: animated Repeater whose copies channel runs 1 -> 5.",
-      "anchors": {
-        "repeater_rect": "//Repeater/../Rectangle"
-      },
-      "family": "group-instance-repeater",
-      "source": "resources",
-      "category": "group-repeater"
-    },
-    {
-      "id": "shadow-drop",
-      "file": "resources/pagx_to_html/style_shadows.pagx",
-      "description": "Existing resource: DropShadowStyle / InnerShadowStyle / BackgroundBlurStyle.",
-      "anchors": {
-        "drop_shadow": "//DropShadowStyle"
-      },
-      "family": "filter-layout",
-      "source": "resources",
-      "category": "filter-shadow"
-    },
-    {
-      "id": "filter-blur",
-      "file": "resources/pagx_to_html/filter_all.pagx",
-      "description": "Existing resource: BlurFilter and other layer filters.",
-      "anchors": {
-        "blur_filter": "//BlurFilter"
-      },
-      "family": "filter-layout",
-      "source": "resources",
-      "category": "filter-shadow"
-    },
-    {
-      "id": "scrollrect-clip",
+      "id": "pagx-layer_scroll_rect",
       "file": "resources/pagx_to_html/layer_scroll_rect.pagx",
-      "description": "Existing resource: scrollRect viewport clipping.",
-      "anchors": {
-        "scroll_rect": "//Layer[@scrollRect]"
-      },
-      "family": "filter-layout",
+      "family": "res-pagx",
       "source": "resources",
+      "description": "[S2 后两轮红·scrollRect] scrollRect+渐变：深度 16→18、PAGX 20→42，前两轮持续增层后稳定",
       "category": "layout-scroll"
     },
     {
-      "id": "flex-bordered",
-      "file": "resources/pagx_to_html/unit/flex_bordered.pagx",
-      "description": "Family 6: horizontal flex host with two bordered inside-stroke flex items; no text, no animation.",
-      "anchors": {
-        "flex_item_fill": "//Fill[@color='#DBEAFE']"
-      },
-      "family": "filter-layout",
+      "id": "pagx-style_shadows",
+      "file": "resources/pagx_to_html/style_shadows.pagx",
+      "family": "res-pagx",
       "source": "resources",
-      "category": "layout-scroll"
+      "description": "[H1 膨胀·阴影/背景模糊] 首轮深度 7→9、PAGX 16→37；BackgroundBlur 模糊往返丢失（目视确认）",
+      "category": "filter-shadow"
     },
     {
-      "id": "perspective-anim-3d",
-      "file": "resources/pagx_to_html/animations/layer/13_matrix3d.pagx",
-      "description": "Existing resource: perspective Layer with animated matrix3D channel.",
-      "anchors": {
-        "box": "//Layer[@perspective]"
-      },
-      "family": "animation-3d",
+      "id": "pagx-showcase_dashboard_card",
+      "file": "resources/pagx_to_html/showcase_dashboard_card.pagx",
+      "family": "res-pagx",
       "source": "resources",
-      "category": "animation-3d"
-    },
-    {
-      "id": "anim-target-x",
-      "file": "resources/pagx_to_html/animations/layer/02_x.pagx",
-      "description": "Existing resource: Layer x channel animation on one shape.",
-      "anchors": {
-        "mover": "//Layer[@id='mover']"
-      },
-      "family": "animation-3d",
-      "source": "resources",
-      "category": "animation-3d"
-    },
-    {
-      "id": "two-solid-layers",
-      "file": "resources/pagx_to_html/unit/two_solid_layers.pagx",
-      "family": "shell-background",
-      "source": "resources",
-      "description": "Two overlapping sibling solid layers; both backgrounds must survive and stay stable.",
-      "anchors": {
-        "back_fill": "//Fill[@color='#123456']",
-        "front_fill": "//Fill[@color='#F59E0B']"
-      },
+      "description": "[H1 膨胀·静态效果] 首轮深度 9→11、行 235→294、PAGX 26→51；静态差异面积 96%（装饰圆尺寸/位置变）",
       "category": "overall"
     },
     {
-      "id": "two-fills",
-      "file": "resources/pagx_to_html/unit/two_fills.pagx",
-      "family": "shell-background",
+      "id": "pagx-blend_modes_showcase",
+      "file": "resources/pagx_to_html/blend_modes_showcase.pagx",
+      "family": "res-pagx",
       "source": "resources",
-      "description": "One layer with two shapes/fills; host background folding must not lose either fill.",
-      "anchors": {
-        "solid_fill": "//Fill[@color='#123456']",
-        "accent_fill": "//Fill[@color='#F59E0B']"
-      },
-      "category": "overall"
-    },
-    {
-      "id": "root-overflow",
-      "file": "resources/pagx_to_html/root_document.pagx",
-      "family": "shell-background",
-      "source": "resources",
-      "description": "Existing resource: root document clipping at canvas boundaries.",
-      "anchors": {
-        "overflow_fill": "//Fill[@color='#EF4444']"
-      },
-      "category": "overall"
-    },
-    {
-      "id": "full-size-panel",
-      "file": "resources/pagx_to_html/unit/full_size_panel.pagx",
-      "family": "shell-background",
-      "source": "resources",
-      "description": "Full-canvas business layer with a child; shell removal must keep the real layer.",
-      "anchors": {
-        "panel_fill": "//Fill[@color='#E0F2FE']",
-        "badge_fill": "//Fill[@color='#F59E0B']"
-      },
-      "category": "overall"
-    },
-    {
-      "id": "res-pagx-stroke-align",
-      "file": "resources/pagx_to_html/stroke_align.pagx",
-      "family": "res-static",
-      "source": "resources",
-      "description": "Existing resource: static inside/center/outside stroke alignment sample.",
+      "description": "[效果代表（轻微缩减）] BlendMode 案例：yyy（元素/行小幅缩减），静态差异面积 78%，代表混合模式丢失",
       "category": "stroke-mask-clip"
     },
     {
-      "id": "res-pagx-clip-mask",
-      "file": "resources/pagx_to_html/clip_and_mask.pagx",
-      "family": "res-static",
+      "id": "pagx-font_subset_woff2",
+      "file": "resources/pagx_to_html/font_subset_woff2.pagx",
+      "family": "res-pagx",
       "source": "resources",
-      "description": "Existing resource: clip and mask sample.",
-      "category": "stroke-mask-clip"
-    },
-    {
-      "id": "res-pagx-text-rich",
-      "file": "resources/pagx_to_html/text_rich.pagx",
-      "family": "res-static",
-      "source": "resources",
-      "description": "Existing resource: rich/multiline text box sample.",
+      "description": "[S1 逐轮膨胀·字体/文本] 每轮 +24 div/+3 深度，行 211→835、PAGX 9→139；P2 帧可见字形被画坏",
       "category": "text"
     },
     {
-      "id": "res-anim-boundary-loop",
-      "file": "resources/pagx_to_html/animations/boundary/02_last_key_before_end_loop.pagx",
-      "family": "res-anim",
+      "id": "pagx-shape_glyph_run",
+      "file": "resources/pagx_to_html/shape_glyph_run.pagx",
+      "family": "res-pagx",
       "source": "resources",
-      "description": "Existing resource: loop animation whose last key sits before the duration end.",
-      "category": "animation-3d"
+      "description": "[S1 逐轮膨胀·glyph run] 首轮 +96 元素/+103 div，随后每轮 +26 div；行 271→729、PAGX 20→152",
+      "category": "text"
     },
     {
-      "id": "res-anim-boundary-duplicate",
-      "file": "resources/pagx_to_html/animations/boundary/04_duplicate_key_time.pagx",
-      "family": "res-anim",
+      "id": "pagx-text_box_align",
+      "file": "resources/pagx_to_html/text_box_align.pagx",
+      "family": "res-pagx",
       "source": "resources",
-      "description": "Existing resource: duplicate key time producing a discrete jump.",
-      "category": "animation-3d"
+      "description": "[H1 膨胀·文本] 首轮 +3 深度/+39 元素（42→81）、PAGX 19→43，一轮后稳定",
+      "category": "text"
     },
     {
-      "id": "res-anim-once-delay",
-      "file": "resources/pagx_to_html/animations/boundary/01_first_key_after_zero_once.pagx",
-      "family": "res-anim",
-      "source": "resources",
-      "description": "Existing resource: once animation whose first key is after zero.",
-      "category": "animation-3d"
-    },
-    {
-      "id": "res-anim-short-ease",
-      "file": "resources/pagx_to_html/animations/single/07_short_ease_in_long_timeline.pagx",
-      "family": "res-anim",
-      "source": "resources",
-      "description": "Existing resource: short eased segment inside a long timeline.",
-      "category": "animation-3d"
-    },
-    {
-      "id": "res-anim-matrix-anchor",
-      "file": "resources/pagx_to_html/animations/layer/04c_matrix_with_anchor.pagx",
-      "family": "res-anim",
-      "source": "resources",
-      "description": "Existing resource: matrix animation with an anchor/pivot.",
-      "category": "animation-3d"
-    },
-    {
-      "id": "res-html-card",
-      "file": "resources/html/card.html",
+      "id": "html-corpus-cli-text-line_break",
+      "file": "resources/html/corpus/cli/text/line_break.html",
       "family": "res-html",
       "source": "resources",
-      "description": "Existing HTML seed: flex profile card with text, radius and shadow.",
-      "category": "layout-scroll"
+      "description": "[S1 逐轮膨胀·HTML 文本] HTML 多行文本每轮再包：深度 9→15、行 571→994、元素 178→305",
+      "category": "text"
     },
     {
-      "id": "res-html-fade",
-      "file": "resources/html/animations/css/01_opacity_fade.html",
+      "id": "html-corpus-cli-cli-verify_c6_nested_repeater",
+      "file": "resources/html/corpus/cli/cli/verify_c6_nested_repeater.html",
       "family": "res-html",
       "source": "resources",
-      "description": "Existing HTML seed: opacity loop animation.",
+      "description": "[S1 逐轮膨胀·嵌套 Repeater] 每轮 +54 层/+3 深度/54 div；PAGX 74→236，深度 11→20",
+      "category": "overall"
+    },
+    {
+      "id": "html-corpus-cli-cli-layout_zero_size",
+      "file": "resources/html/corpus/cli/cli/layout_zero_size.html",
+      "family": "res-html",
+      "source": "resources",
+      "description": "[S1 持续缩减] 每轮深度 6→5→4→3、元素 7→5→4→3、行 42→27，代表 10 个 cli-verify 缩减夹具",
+      "category": "overall"
+    },
+    {
+      "id": "html-corpus-websites-ecommerce",
+      "file": "resources/html/corpus/websites/ecommerce.html",
+      "family": "res-html",
+      "source": "resources",
+      "description": "[S1 逐轮膨胀·整页网页] 网页整页每轮 +3 深度/+76~120 div/元素；行 1096→2133、PAGX 167→544",
+      "category": "overall"
+    },
+    {
+      "id": "html-cases-13-transform-perspective",
+      "file": "resources/html/cases/13-transform/perspective.html",
+      "family": "res-html",
+      "source": "resources",
+      "description": "[S1 逐轮膨胀·3D/HTML case] perspective 用例每轮 +2 深度：7→13、元素 8→14、行 51→81",
       "category": "animation-3d"
     },
     {
-      "id": "res-html-cubic-bezier",
-      "file": "resources/html/animations/css/09_timing_cubic_bezier.html",
+      "id": "html-cases-09-background-radial-gradient-ellipse",
+      "file": "resources/html/cases/09-background/radial-gradient-ellipse.html",
       "family": "res-html",
       "source": "resources",
-      "description": "Existing HTML seed: cubic-bezier timing animation.",
-      "category": "animation-3d"
+      "description": "[H1 缩减·HTML case 效果] 首轮深度 6→4、元素 10→4、行 39→29；静态差异面积 81%",
+      "category": "stroke-mask-clip"
     },
     {
-      "id": "res-html-once",
-      "file": "resources/html/animations/css/12_iteration_once.html",
+      "id": "html-corpus-generated-case-presentation-79",
+      "file": "resources/html/corpus/generated/case/presentation (79).html",
       "family": "res-html",
       "source": "resources",
-      "description": "Existing HTML seed: once iteration animation.",
-      "category": "animation-3d"
+      "description": "[S2/H3 变红·生成页] 大生成页：行 8013→8760、元素 2592→2848、体积 289→319KB，最后一轮深度 21→22 转红",
+      "category": "overall"
+    },
+    {
+      "id": "html-corpus-generated-tech-minimax-page-009",
+      "file": "resources/html/corpus/generated/tech-minimax/page-009.html",
+      "family": "res-html",
+      "source": "resources",
+      "description": "[S3 每轮黄档·生成页振荡] 元素 163→154→164→154、PAGX 82→81→91→81 每轮振荡，行/体积小幅波动",
+      "category": "overall"
+    },
+    {
+      "id": "pagx-root_document",
+      "file": "resources/pagx_to_html/root_document.pagx",
+      "family": "res-pagx",
+      "source": "resources",
+      "description": "[H1 膨胀·文档根/defs] 首轮 PAGX 5→23 层（行 86→122、div+17、4 个 svg/defs 内联为 1 个），之后稳定",
+      "category": "overall"
+    },
+    {
+      "id": "pagx-composition_advanced",
+      "file": "resources/pagx_to_html/composition_advanced.pagx",
+      "family": "res-pagx",
+      "source": "resources",
+      "description": "[H1 膨胀·Composition] 首轮 PAGX 19→80 层（约 4.2×）后回落到 71 稳定，元素 80→71",
+      "category": "group-repeater"
     }
   ],
   "chapters": [

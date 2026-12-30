@@ -68,12 +68,10 @@ P<n>.pagx --export--> H<n>.html --snapshot--> H<n>.subset.html
 
 ## 用例
 
-`manifest.json` 直接引用现有资源目录中的用例（外壳/背景、文字、图片/SVG、遮罩/描边/裁剪/渐变、Group/Composition/Repeater、阴影/滤镜/scrollRect/flex、3D 与动画），不再在评测目录下维护独立的种子副本：
+`manifest.json` 为**重点往返用例清单**：从全量资源评测（1115 例）中按「严重膨胀 / 缩减 / 报错 + 机制代表性」挑选的 35 例精简回归集，所有 `file` 直接指向 `resources/` 下的真实资源（`resources/pagx_to_html/**` 与 `resources/html/**`），不再维护独立种子副本。修一个问题跑一遍本清单即可判断同类是否收敛，无需重跑 1100+ 全量。
 
-- `resources/pagx_to_html/*.pagx` 与 `resources/pagx_to_html/unit/*.pagx`：静态 PAGX 机制用例；未覆盖的聚焦用例集中在 `unit/`（`solid_card`、`four_cards`、`two_solid_layers`、`two_fills`、`full_size_panel`、`clip_rounded_overflow`、`flex_bordered`、`shared_defs_gradient`）。
-- `resources/pagx_to_html/animations/...`：边界循环/重复关键帧/once 延迟/长时轴短缓动/matrix anchor、`x` / `matrix3D` / Repeater copies 动画等。
-- `resources/html/...`：既有 HTML 样例（先 snapshot+import 得 `P1`）。
-- 通过 `--only <substr>` 或直接传 id 可以只跑一个子集。
+- 覆盖：动画与 3D、整体外壳、描边/遮罩/裁剪/渐变、文字、布局/滚动、滤镜/阴影、组合/Repeater；含 CSS/SVG/GSAP/anime.js 动画、PAGX 动画与 3D、渐变停靠点、SVG 包装、字体重叠与富文本等机制。
+- 通过 `--only <substr>` 或直接传 id 可以只跑一个子集，例如 `--only anim`、`--only pagx-animations`、`--only html-corpus`。
 
 ## 运行
 
