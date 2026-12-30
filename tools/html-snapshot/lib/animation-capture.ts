@@ -252,10 +252,13 @@ export interface CaptureAnimationsResult {
   names: string[];
 }
 
-// A normalised keyframe stop: a 0..1 offset and the subset property bag.
+// A normalised keyframe stop: a 0..1 offset and the subset property bag. `easing` is the CSS
+// timing function of the segment that starts at this stop, present only when it differs from the
+// animation-level timing (cubic-bezier / steps curves emitted per stop by the PAGX exporter).
 export interface PagxAnimStop {
   offset: number;
   props: Record<string, string>;
+  easing?: string;
 }
 
 // A captured animation without its DOM element, i.e. everything needed to emit
@@ -1673,6 +1676,14 @@ export function pagxBuildCanonicalAnimation(
     if (s.props['stroke-dashoffset'] != null) {
       decls.push('stroke-dashoffset: ' + s.props['stroke-dashoffset']);
     }
+    for (const key of Object.keys(s.props)) {
+      if (key.indexOf('--') === 0 && s.props[key] != null) {
+        decls.push(key + ': ' + s.props[key]);
+      }
+    }
+    if (s.easing && pagxCanonicalEasing(s.easing) !== 'linear') {
+      decls.push('animation-timing-function: ' + s.easing);
+    }
     if (decls.length === 0) continue;
     // Keep four decimals of percent (0.0001%) so a frame time such as 10/6000 (0.1667%) or
     // 7/84 (8.3333%) round-trips back to the same integer frame instead of drifting every round.
@@ -2021,6 +2032,50 @@ export function pagxUniformKeyframeEasing(rawKfs: unknown): string | null {
   return uniform;
 }
 
+// Reads the axis → CSS variable names of a PAGX-exported `transform: translate(var(--x), var(--y))`
+// composition off the element's inline style. Only the two-axis translate form is recognised; any
+// other transform expression returns null so the generic variable-target capture keeps working.
+export function pagxTranslateVarAxes(el: Element): { x: string; y: string } | null {
+  try {
+    let tf = '';
+    const styleEl = el as HTMLElement;
+    if (styleEl.style && typeof styleEl.style.getPropertyValue === 'function') {
+      tf = (styleEl.style.getPropertyValue('transform') || '').trim();
+    }
+    if (!tf) {
+      const attr = String(el.getAttribute('style') || '');
+      const parts = attr.split(';');
+      for (const part of parts) {
+        const colon = part.indexOf(':');
+        if (colon < 0) continue;
+        if (part.slice(0, colon).trim().toLowerCase() === 'transform') {
+          tf = part.slice(colon + 1).trim();
+          break;
+        }
+      }
+    }
+    if (!tf) return null;
+    const open = tf.indexOf('(');
+    if (open < 0 || tf.slice(0, open).trim().toLowerCase() !== 'translate') return null;
+    if (!tf.endsWith(')')) return null;
+    const inner = tf.slice(open + 1, -1);
+    const args = pagxSplitTopLevelCommas(inner);
+    if (args.length !== 2) return null;
+    const readVar = (arg: string): string => {
+      const t = arg.trim();
+      if (!t.startsWith('var(') || !t.endsWith(')')) return '';
+      const name = pagxSplitTopLevelCommas(t.slice(4, -1))[0] || '';
+      return name.trim().startsWith('--') ? name.trim() : '';
+    };
+    const x = readVar(args[0]);
+    const y = readVar(args[1]);
+    if (!x && !y) return null;
+    return { x, y };
+  } catch (_) {
+    return null;
+  }
+}
+
 // Captures an element whose CSS animations animate custom properties (`--*`), which WAAPI omits
 // from `getKeyframes()` (only offsets + easing come back). The element's real animated channels
 // (transform / opacity / colour / filter) are read from computed style at every authored stop of
@@ -2042,6 +2097,8 @@ export function pagxCaptureVariableTarget(
   const curvedIntervals: Array<{ from: number; to: number; easing: string }> = [];
   let allSegmentsUniform = true;
   let sharedSegment: { from: number; to: number; easing: string } | null = null;
+  const trackAxes = pagxTranslateVarAxes(target);
+  const trackEntries: Array<{ anim: Animation; varName: string; animEasings: Map<number, string> }> = [];
   for (const anim of anims) {
     try {
       const effect = (anim as { effect?: unknown }).effect;
@@ -2081,6 +2138,14 @@ export function pagxCaptureVariableTarget(
         }
       }
       const animStops = Array.from(animEasings.keys()).sort((a, b) => a - b);
+      if (trackAxes) {
+        const animName = String((anim as { animationName?: string }).animationName || '');
+        const xVar = animName && trackAxes.x === '--' + animName + '-x' ? trackAxes.x : '';
+        const yVar = animName && trackAxes.y === '--' + animName + '-y' ? trackAxes.y : '';
+        if (xVar || yVar) {
+          trackEntries.push({ anim, varName: xVar || yVar, animEasings });
+        }
+      }
       for (let i = 0; i + 1 < animStops.length; i++) {
         const from = animStops[i];
         const to = animStops[i + 1];
@@ -2101,6 +2166,88 @@ export function pagxCaptureVariableTarget(
     }
   }
   if (targetAnims.length === 0 || offsets.size < 2) return false;
+  const trackCount = (trackAxes && trackAxes.x ? 1 : 0) + (trackAxes && trackAxes.y ? 1 : 0);
+  const trackNames = new Set(trackEntries.map((entry) => entry.varName));
+  if (trackAxes && trackCount > 0 && trackEntries.length === targetAnims.length &&
+      trackEntries.length === trackCount && trackNames.size === trackEntries.length) {
+    const savedTimes: Array<CSSNumberish | null> = [];
+    for (const anim of targetAnims) {
+      try {
+        savedTimes.push(anim.currentTime);
+      } catch (_) {
+        savedTimes.push(null);
+      }
+    }
+    let ok = true;
+    const descriptors: Array<{ el: HTMLElement } & PagxAnimDescriptor> = [];
+    for (const entry of trackEntries) {
+      const stops = Array.from(entry.animEasings.keys()).sort((a, b) => a - b);
+      if (stops.length < 2) {
+        ok = false;
+        break;
+      }
+      const keyframes: PagxAnimStop[] = [];
+      for (let index = 0; index < stops.length && ok; index++) {
+        const off = stops[index];
+        const local = off >= 1 ? Math.max(0, durationMs - 1e-6) : off * durationMs;
+        for (const anim of targetAnims) {
+          try {
+            anim.pause();
+            anim.currentTime = delayMs + local;
+          } catch (_) {
+            /* skip a seek the engine rejects */
+          }
+        }
+        let value = '';
+        try {
+          value = (getComputedStyle(target).getPropertyValue(entry.varName) || '').trim();
+        } catch (_) {
+          value = '';
+        }
+        if (!value) {
+          ok = false;
+          break;
+        }
+        const stop: PagxAnimStop = { offset: off, props: { [entry.varName]: value } };
+        if (index + 1 < stops.length) {
+          const easing = entry.animEasings.get(off) || 'linear';
+          if (pagxCanonicalEasing(easing) !== 'linear') stop.easing = easing;
+        }
+        keyframes.push(stop);
+      }
+      if (!ok || keyframes.length < 2) {
+        ok = false;
+        break;
+      }
+      let trackTiming = 'linear';
+      try {
+        const cs = getComputedStyle(target);
+        const names = pagxSplitTopLevelCommas(cs.animationName || '').map((s) => s.trim());
+        const timings = pagxSplitTopLevelCommas(cs.animationTimingFunction || '').map((s) => s.trim());
+        const animName = String((entry.anim as { animationName?: string }).animationName || '');
+        const idx = names.indexOf(animName);
+        if (idx >= 0) {
+          const picked = timings[idx % Math.max(1, timings.length)] || timings[0] || '';
+          if (picked) trackTiming = picked;
+        }
+      } catch (_) {
+        trackTiming = 'linear';
+      }
+      descriptors.push({ el: target, keyframes, durationMs, delayMs, iterations, direction, timing: trackTiming });
+    }
+    for (let i = 0; i < targetAnims.length; i++) {
+      try {
+        if (savedTimes[i] != null) targetAnims[i].currentTime = savedTimes[i];
+      } catch (_) {
+        /* leave the seeked position; the global clock resets it below */
+      }
+    }
+    if (ok && descriptors.length > 0) {
+      for (const descriptor of descriptors) captured.push(descriptor);
+      seen.add(target);
+      return true;
+    }
+  }
   // A single easing on every segment keeps the authored stops verbatim. Different curves on one
   // element (e.g. an eased x axis beside a linear y axis) cannot share one animation timing
   // function, so the curved segments are sampled on the 60fps frame grid and played linearly;
@@ -3666,6 +3813,7 @@ export function pagxEmitCaptured(
   let css = '';
   let index = 0;
   const names: string[] = [];
+  const shorthandsByEl = new Map<HTMLElement, string[]>();
   for (const cap of captured) {
     // Skip elements that left the tree before emit: there is no host to attach
     // to, and the snapshot walker would not see it anyway.
@@ -3708,7 +3856,8 @@ export function pagxEmitCaptured(
     // keyframes be the single source of the transform channel. The full base
     // transform is only pinned when the keyframes carry no transform channel.
     const keyframesDriveTransform = cap.keyframes.some(
-      (s) => s.props && s.props['transform'] != null,
+      (s) => s.props && (s.props['transform'] != null ||
+        Object.keys(s.props).some((key) => key.indexOf('--') === 0)),
     );
     const elRect = cap.el.getBoundingClientRect();
     const elBox = { width: elRect.width, height: elRect.height };
@@ -3744,9 +3893,17 @@ export function pagxEmitCaptured(
         cap.el.style.transformBox = 'view-box';
       }
     }
-    cap.el.style.animation = built.animationShorthand;
+    const list = shorthandsByEl.get(cap.el);
+    if (list) {
+      list.push(built.animationShorthand);
+    } else {
+      shorthandsByEl.set(cap.el, [built.animationShorthand]);
+    }
     names.push(built.name);
   }
+  shorthandsByEl.forEach((list, el) => {
+    el.style.animation = list.join(', ');
+  });
 
   if (css) {
     let styleEl = document.getElementById(styleId);
@@ -3901,6 +4058,7 @@ const PAGX_ANIM_FNS = [
   pagxResolveWaapiEasing,
   pagxCanonicalEasing,
   pagxUniformKeyframeEasing,
+  pagxTranslateVarAxes,
   pagxCaptureVariableTarget,
   pagxBuildCanonicalAnimation,
   pagxTransitionDescriptorFromBags,

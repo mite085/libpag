@@ -1310,9 +1310,13 @@ function appendBoxShadow(parts, computed) {
 // The longhands are read straight from computed style; the importer folds them
 // back together (spec/html_subset.md §13).
 function appendAnimation(parts, computed) {
-  const name = (computed.getPropertyValue('animation-name') || '').split(',')[0].trim();
-  if (!name || name === 'none' || name.indexOf('pagxAnim') !== 0) return;
-  parts.push(`animation-name: ${name}`);
+  const rawNames = (computed.getPropertyValue('animation-name') || '').trim();
+  const names = rawNames
+    .split(',')
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+  if (names.length === 0 || names.some((s) => s.indexOf('pagxAnim') !== 0)) return;
+  parts.push(`animation-name: ${names.join(', ')}`);
   const longhands = [
     'animation-duration',
     'animation-timing-function',

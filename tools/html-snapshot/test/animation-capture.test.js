@@ -22,6 +22,7 @@ const {
   pagxBoxShadowToFilter,
   pagxResolveWaapiEasing,
   pagxUniformKeyframeEasing,
+  pagxTranslateVarAxes,
   pagxBuildCanonicalAnimation,
   pagxTransitionDescriptorFromBags,
   pagxOverlayDisturbsFlow,
@@ -693,6 +694,59 @@ describe('pagxBuildCanonicalAnimation', () => {
   });
 });
 
+describe('pagxTranslateVarAxes', () => {
+  test('reads the x / y variable names from a PAGX translate(var(), var()) composition', () => {
+    const el = {
+      style: {
+        getPropertyValue(prop) {
+          return prop === 'transform'
+            ? 'translate(var(--pagx_box_0-x, 0px), var(--pagx_box_1-y, 0px))'
+            : '';
+        },
+      },
+      getAttribute: () => null,
+    };
+    expect(pagxTranslateVarAxes(el)).toEqual({
+      x: '--pagx_box_0-x',
+      y: '--pagx_box_1-y',
+    });
+  });
+
+  test('returns null for non-translate or literal arguments', () => {
+    const el = {
+      style: { getPropertyValue: () => 'translate(20px, 60px)' },
+      getAttribute: () => null,
+    };
+    expect(pagxTranslateVarAxes(el)).toBeNull();
+  });
+});
+
+describe('pagxBuildCanonicalAnimation', () => {
+  test('emits custom property declarations and per-stop easing', () => {
+    const cap = {
+      keyframes: [
+        {
+          offset: 0,
+          props: { '--pagx_box_0-x': '0px' },
+          easing: 'cubic-bezier(0.42, 0, 0.58, 1)',
+        },
+        { offset: 0.001667, props: { '--pagx_box_0-x': '200px' } },
+        { offset: 1, props: { '--pagx_box_0-x': '200px' } },
+      ],
+      durationMs: 100000,
+      delayMs: 0,
+      iterations: 1,
+      direction: 'normal',
+      timing: 'linear',
+    };
+    const out = pagxBuildCanonicalAnimation(cap, 0, PAGX_ANIM_PREFIX);
+    expect(out).not.toBeNull();
+    expect(out.keyframesCss).toContain(
+      '--pagx_box_0-x: 0px; animation-timing-function: cubic-bezier(0.42, 0, 0.58, 1);',
+    );
+    expect(out.keyframesCss).toContain('--pagx_box_0-x: 200px;');
+  });
+});
 describe('pagxUniformKeyframeEasing', () => {
   test('reads the authored per-stop easing from WAAPI keyframes', () => {
     const easing = pagxUniformKeyframeEasing([
