@@ -87,19 +87,6 @@ static float GradientStopPercent(float t) {
   return t * 100.0f;
 }
 
-static void AppendGradientStop(std::string* stops, const Color& color, float positionPercent) {
-  std::string piece = ColorToRGBA(color) + " " + CssFloatToString(positionPercent) + "%";
-  if (!stops->empty()) {
-    size_t comma = stops->rfind(',');
-    std::string previous = comma == std::string::npos ? *stops : stops->substr(comma + 1);
-    if (previous == piece) {
-      return;
-    }
-    *stops += ",";
-  }
-  *stops += piece;
-}
-
 std::string HTMLWriter::buildLinearGradientCSS(const LinearGradient* g, float boxLeft, float boxTop,
                                                float boxWidth, float boxHeight) {
   if (!g->matrix.isIdentity()) {
@@ -142,10 +129,22 @@ std::string HTMLWriter::buildLinearGradientCSS(const LinearGradient* g, float bo
                  ")";
         }
         std::string stops;
+        std::string previous;
+        auto appendStop = [&](const Color& color, float positionPercent) {
+          auto piece = ColorToRGBA(color) + " " + CssFloatToString(positionPercent) + "%";
+          if (piece == previous) {
+            return;
+          }
+          if (!stops.empty()) {
+            stops += ',';
+          }
+          stops += piece;
+          previous = std::move(piece);
+        };
         size_t firstIndex = 0;
         if (startT > GRADIENT_MAPPING_EPSILON) {
-          AppendGradientStop(&stops, firstStop->color, 0.0f);
-          AppendGradientStop(&stops, firstStop->color, startT * 100.0f);
+          appendStop(firstStop->color, 0.0f);
+          appendStop(firstStop->color, startT * 100.0f);
           float mapped0 = startT + g->colorStops[0]->offset * (endT - startT);
           if (std::abs(mapped0 - startT) <= GRADIENT_MAPPING_EPSILON) {
             firstIndex = 1;
@@ -156,14 +155,14 @@ std::string HTMLWriter::buildLinearGradientCSS(const LinearGradient* g, float bo
             continue;
           }
           float mapped = startT + g->colorStops[i]->offset * (endT - startT);
-          AppendGradientStop(&stops, g->colorStops[i]->color, GradientStopPercent(mapped));
+          appendStop(g->colorStops[i]->color, GradientStopPercent(mapped));
         }
         if (endT < 1.0f - GRADIENT_MAPPING_EPSILON) {
           float mappedLast = startT + g->colorStops.back()->offset * (endT - startT);
           if (std::abs(mappedLast - endT) > GRADIENT_MAPPING_EPSILON) {
-            AppendGradientStop(&stops, lastStop->color, endT * 100.0f);
+            appendStop(lastStop->color, endT * 100.0f);
           }
-          AppendGradientStop(&stops, lastStop->color, 100.0f);
+          appendStop(lastStop->color, 100.0f);
         }
         return "linear-gradient(" + CssFloatToString(ang) + "deg," + stops + ")";
       }
