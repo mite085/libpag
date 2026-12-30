@@ -517,6 +517,7 @@ class HTMLWriterContext {
     // of decaying unconditionally.
     std::unordered_set<const Repeater*> repeaterDecays = {};
     std::vector<RepeaterCopy> repeaterCopies = {};
+    int repeaterCopySerial = 0;
 
     // A RangeSelector channel moves which glyphs its TextModifier reaches, so it is fanned out to
     // one rule per glyph. Each glyph records what the emitter needs to rebuild its modifier pose.

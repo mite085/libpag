@@ -20,6 +20,7 @@
 #include <cmath>
 #include <string>
 #include "base/utils/MathUtil.h"
+#include "pagx/PAGXDocument.h"
 #include "pagx/html/HTMLWriter.h"
 #include "pagx/nodes/Composition.h"
 #include "pagx/nodes/Fill.h"
@@ -157,7 +158,12 @@ void HTMLWriter::writeRepeater(HTMLBuilder& out, const Repeater* rep,
     }
     std::string copyId = {};
     if (animated) {
-      copyId = rep->id + "_copy" + std::to_string(i);
+      // Use the same generic animation ids the HTML importer mints for snapshot-flattened targets
+      // so the first export and later round trips name the copy tags and their keyframes alike.
+      copyId = "anim" + std::to_string(_ctx->animation.repeaterCopySerial++);
+      while (_document != nullptr && _document->findNode(copyId) != nullptr) {
+        copyId = "anim" + std::to_string(_ctx->animation.repeaterCopySerial++);
+      }
       // The same Composition can be mounted several times, and each mount paints its own copies:
       // the ids have to stay unique or every instance would target the first one's tag.
       if (_ctx->animation.scope != 0) {
@@ -171,7 +177,9 @@ void HTMLWriter::writeRepeater(HTMLBuilder& out, const Repeater* rep,
         _ctx->animation.repeaterCopies.push_back({rep, i, copyId, _ctx->animation.scope});
       }
       std::string s = "position:absolute";
-      if (!m.isIdentity()) {
+      // Animated copies get their transform from the keyframes at every stop, matching the
+      // imported-layer animation shape; static copies still carry the authored pose directly.
+      if (!animated && !m.isIdentity()) {
         s += ";transform:" + MatrixTransformToCSS(m);
         s += ";transform-origin:0 0";
       }
