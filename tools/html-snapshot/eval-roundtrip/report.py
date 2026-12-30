@@ -71,22 +71,33 @@ def is_stable_mid_report(report):
     identical normalized HTML: the first-round normalization is acceptable and later rounds
     do not drift, so keeping the full raw HTML columns only bloats the report.
     """
+    rounds = report.get("rounds", 0)
     transitions = report.get("structure", {}).get("transitions", [])
-    if not transitions or transitions[0].get("tier") != "yellow":
+    if rounds < 2 or len(transitions) != rounds:
         return False
-    if any(t.get("tier") != "green" for t in transitions[1:]):
+    for index, transition in enumerate(transitions, start=1):
+        if (transition.get("from_round"), transition.get("to_round")) != (index, index + 1):
+            return False
+        if transition.get("tier") != ("yellow" if index == 1 else "green"):
+            return False
+    effect = report.get("effect", {})
+    axes = [effect.get("static")]
+    if effect.get("has_animation"):
+        axes.append(effect.get("animation"))
+    expected_rounds = {str(index) for index in range(2, rounds + 2)}
+    for axis in axes:
+        if not axis or axis.get("tier") != "green":
+            return False
+        measured = {str(key) for key in axis.get("by_round", {})}
+        if measured != expected_rounds:
+            return False
+    if any(not check.get("passed") or check.get("partial") for check in report.get("checks", [])):
         return False
     gens = sorted(report.get("generations", []), key=lambda g: g.get("round", 0))
-    hashes = []
-    for generation in gens:
-        if generation.get("round", 0) < 2:
-            continue
-        html_metrics = generation.get("html") or {}
-        if html_metrics.get("content_hash"):
-            hashes.append(html_metrics.get("content_hash"))
-    if len(set(hashes)) > 1:
+    if [gen.get("round") for gen in gens] != list(range(1, rounds + 2)):
         return False
-    return True
+    hashes = [(gen.get("html") or {}).get("content_hash") for gen in gens[1:]]
+    return all(hashes) and len(set(hashes)) == 1
 
 
 def resource_chapter(seed_file: str, fallback: str = ""):
