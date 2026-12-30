@@ -253,8 +253,7 @@ static std::string WrapAsHTMLDocument(const std::string& fragment, float width, 
   result += "html { margin:0;padding:0;min-width:" + w + "px;min-height:" + h + "px }\n";
   result += "body { " + bodyStyle + " }\n";
   result += "</style>\n</head>\n<body>\n";
-  result += "<div data-pagx-viewport style="" + viewportStyle + "">
-";
+  result += "<div data-pagx-viewport style=\"" + viewportStyle + "\">\n";
   result += fragment + "\n</div>\n";
   result += "</body>\n</html>\n";
   return result;
