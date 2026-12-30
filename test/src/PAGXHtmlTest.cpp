@@ -3039,12 +3039,12 @@ CLI_TEST(PAGXHtmlTest, DashedStrokeWrapperChainCollapsesToSingleSvg) {
   EXPECT_NE(html.find("viewBox=\"-1 -1 112 112\""), std::string::npos) << html;
 }
 
-// Non-uniformly scaled, named group leaves keep their own HTML coordinate space and identity.
-CLI_TEST(PAGXHtmlTest, InlineSvgWrapperKeepsNamedScaledGroupLeaf) {
+// Anonymous wrapper chains around multi-group inline SVG leaves fold into one SVG viewport with
+// local viewBox scaling, so the wrapper layers do not multiply each round.
+CLI_TEST(PAGXHtmlTest, InlineSvgWrapperChainWithGroupsCollapses) {
   auto doc = pagx::PAGXImporter::FromXML(R"(<pagx width="80" height="80">
     <Layer width="40" height="40" left="10" top="10" includeInLayout="false">
-      <Layer id="logo" name="Logo" width="20" height="20" left="0" top="0"
-             matrix="2,0,0,1,0,0"
+      <Layer width="20" height="20" left="0" top="0" matrix="2,0,0,2,0,0"
              includeInLayout="false">
         <Group>
           <Path data="M0 0L10 0L10 10L0 10Z"/>
@@ -3061,10 +3061,9 @@ CLI_TEST(PAGXHtmlTest, InlineSvgWrapperKeepsNamedScaledGroupLeaf) {
   options.extractStyleSheet = false;
   auto html = ConvertToHTML(doc, options);
   ASSERT_FALSE(html.empty());
+  EXPECT_EQ(CountOccurrences(html, "<svg"), 1u) << html;
   EXPECT_EQ(CountOccurrences(html, "<path"), 2u) << html;
-  auto leaf = FindTagContaining(html, "id="logo"");
-  EXPECT_NE(leaf.find("name="Logo""), std::string::npos) << html;
-  EXPECT_NE(leaf.find("scale(2,1)"), std::string::npos) << html;
+  EXPECT_EQ(CountOccurrences(html, "<div"), 1u) << html;
   EXPECT_NE(html.find("fill=\"#FF0000\""), std::string::npos) << html;
   EXPECT_NE(html.find("stroke=\"#000000\""), std::string::npos) << html;
 }

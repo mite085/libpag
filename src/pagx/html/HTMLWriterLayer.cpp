@@ -3186,6 +3186,81 @@ static bool IsScaleTranslateMatrix(const Matrix& matrix) {
          matrix.d > 0.0f;
 }
 
+bool HTMLWriter::collectCollapsedInlineSvgElements(const std::vector<Element*>& elements,
+                                                   const Matrix& transform,
+                                                   std::vector<PendingSVGDraw>* draws) {
+  std::vector<GeoInfo> geos = {};
+  const TrimPath* trim = nullptr;
+  for (size_t i = 0; i < elements.size(); i++) {
+    auto* element = elements[i];
+    if (element == nullptr) {
+      return false;
+    }
+    const auto type = element->nodeType();
+    if (type == NodeType::Rectangle || type == NodeType::Ellipse || type == NodeType::Path ||
+        type == NodeType::Polystar) {
+      std::string svgPath;
+      if (transform.isIdentity() && type == NodeType::Rectangle) {
+        svgPath = RectToPathData(static_cast<const Rectangle*>(element));
+      } else {
+        PathData pathData = PathDataFromSVGString("");
+        GeoToPathData(element, type, pathData);
+        if (pathData.isEmpty()) {
+          return false;
+        }
+        svgPath = transform.isIdentity() ? PathDataToSVGString(pathData)
+                                         : TransformPathDataToSVG(pathData, transform);
+      }
+      if (svgPath.empty()) {
+        return false;
+      }
+      geos.push_back({type, element, svgPath, nullptr, false});
+      continue;
+    }
+    if (type == NodeType::TrimPath) {
+      trim = static_cast<const TrimPath*>(element);
+      continue;
+    }
+    if (type == NodeType::Fill) {
+      if (geos.empty()) {
+        return false;
+      }
+      const Fill* fill = static_cast<const Fill*>(element);
+      const Stroke* stroke = nullptr;
+      if (i + 1 < elements.size() && elements[i + 1] != nullptr &&
+          elements[i + 1]->nodeType() == NodeType::Stroke) {
+        stroke = static_cast<const Stroke*>(elements[i + 1]);
+        ++i;
+      }
+      draws->push_back({geos, fill, stroke, 1.0f, trim});
+      continue;
+    }
+    if (type == NodeType::Stroke) {
+      if (geos.empty()) {
+        return false;
+      }
+      draws->push_back({geos, nullptr, static_cast<const Stroke*>(element), 1.0f, trim});
+      continue;
+    }
+    if (type == NodeType::Group) {
+      auto* group = static_cast<const Group*>(element);
+      if (group->alpha != 1.0f || group->elements.empty()) {
+        return false;
+      }
+      Matrix inner = transform * BuildGroupMatrix(group);
+      if (!collectCollapsedInlineSvgElements(group->elements, inner, draws)) {
+        return false;
+      }
+      continue;
+    }
+    return false;
+  }
+  if (!geos.empty() && draws->empty()) {
+    return false;
+  }
+  return true;
+}
+
 bool HTMLWriter::writeCollapsedInlineSvg(HTMLBuilder& out, const Layer* layer) {
   if (_ctx->bakedTextureLayers.count(layer) > 0) {
     return false;
@@ -3195,8 +3270,7 @@ bool HTMLWriter::writeCollapsedInlineSvg(HTMLBuilder& out, const Layer* layer) {
   const Layer* leaf = nullptr;
   int wrapperCount = 0;
   for (const Layer* current = layer; current != nullptr;) {
-    if (!current->visible || !current->id.empty() || !current->name.empty() ||
-        current->mask != nullptr || current->composition != nullptr ||
+    if (!current->visible || current->mask != nullptr || current->composition != nullptr ||
         !current->compositionFilePath.empty() || current->externalDoc != nullptr ||
         !current->timelines.empty() || !current->styles.empty() || !current->filters.empty() ||
         !current->customData.empty() || !current->vmContext.empty() ||
@@ -3207,8 +3281,7 @@ bool HTMLWriter::writeCollapsedInlineSvg(HTMLBuilder& out, const Layer* layer) {
         HasLayerTransformComponents(current) || current->blendMode != BlendMode::Normal ||
         !current->groupOpacity || !current->antiAlias || current->z != 0.0f ||
         !FloatNearlyZero(current->anchor.x) || !FloatNearlyZero(current->anchor.y) ||
-        !IsScaleTranslateMatrix(current->matrix) || current->matrix.a != 1.0f ||
-        current->matrix.d != 1.0f) {
+        !IsScaleTranslateMatrix(current->matrix)) {
       return false;
     }
     auto position = LayerPositionForCSS(current, false);
@@ -3221,7 +3294,7 @@ bool HTMLWriter::writeCollapsedInlineSvg(HTMLBuilder& out, const Layer* layer) {
       leaf = current;
       break;
     }
-    if (current->children.size() != 1) {
+    if (!current->id.empty() || !current->name.empty() || current->children.size() != 1) {
       return false;
     }
     current = current->children.front();
@@ -3230,90 +3303,64 @@ bool HTMLWriter::writeCollapsedInlineSvg(HTMLBuilder& out, const Layer* layer) {
   if (leaf == nullptr || wrapperCount == 0) {
     return false;
   }
-  std::vector<GeoInfo> geos;
-  const Fill* fill = nullptr;
-  const Stroke* stroke = nullptr;
-  std::vector<Element*> geometryElements;
-  for (auto* element : leaf->contents) {
-    auto type = element->nodeType();
-    if (type == NodeType::Fill) {
-      if (fill != nullptr) {
-        return false;
-      }
-      fill = static_cast<const Fill*>(element);
-      continue;
-    }
-    if (type == NodeType::Stroke) {
-      if (stroke != nullptr) {
-        return false;
-      }
-      stroke = static_cast<const Stroke*>(element);
-      continue;
-    }
-    // Path leaves are always exported as SVG geometry. Rectangle / Ellipse leaves normally stay
-    // CSS divs (which would change shape and antialiasing if rewritten as SVG), so only collapse
-    // them when the CSS path is unavailable, e.g. a dashed Rectangle/Ellipse stroke.
-    if (type != NodeType::Path && type != NodeType::Rectangle && type != NodeType::Ellipse) {
-      return false;
-    }
-    if (_ctx->animation.elementIds.count(element) > 0) {
-      return false;
-    }
-    auto* layoutNode = LayoutNode::AsLayoutNode(element);
-    if (layoutNode != nullptr &&
-        (layoutNode->hasConstraints() || !std::isnan(layoutNode->percentWidth) ||
-         !std::isnan(layoutNode->percentHeight) || !std::isnan(layoutNode->right) ||
-         !std::isnan(layoutNode->bottom) || !std::isnan(layoutNode->centerX) ||
-         !std::isnan(layoutNode->centerY))) {
-      return false;
-    }
-    geometryElements.push_back(element);
-  }
-  for (auto* element : geometryElements) {
-    auto type = element->nodeType();
-    if (type != NodeType::Path) {
-      if (stroke == nullptr || stroke->dashes.empty()) {
-        return false;
-      }
-      std::vector<GeoInfo> rawGeos = {{type, element, "", nullptr}};
-      if (canCSS(rawGeos, fill, stroke, false, false)) {
-        return false;
-      }
-    }
-    std::string svgPath;
-    if (total.isIdentity() && type == NodeType::Rectangle) {
-      svgPath = RectToPathData(static_cast<const Rectangle*>(element));
-    } else {
-      PathData pathData = PathDataFromSVGString("");
-      GeoToPathData(element, type, pathData);
-      if (pathData.isEmpty()) {
-        return false;
-      }
-      svgPath = total.isIdentity() ? PathDataToSVGString(pathData)
-                                   : TransformPathDataToSVG(pathData, total);
-    }
-    if (svgPath.empty()) {
-      return false;
-    }
-    geos.push_back({type, element, svgPath, nullptr});
-  }
-  // Keep separate paints on the normal writer path, which handles placement and blending.
-  if (geos.empty() || (fill == nullptr) == (stroke == nullptr) ||
-      (fill != nullptr && (fill->blendMode != BlendMode::Normal ||
-                           fill->placement != LayerPlacement::Background)) ||
-      (stroke != nullptr && (stroke->blendMode != BlendMode::Normal ||
-                             stroke->placement != LayerPlacement::Background))) {
+  std::vector<PendingSVGDraw> draws = {};
+  if (!collectCollapsedInlineSvgElements(leaf->contents, Matrix::Identity(), &draws) ||
+      draws.empty()) {
     return false;
   }
-  if ((fill != nullptr &&
-       (_ctx->animation.elementIds.count(fill) > 0 ||
-        (fill->color != nullptr && _ctx->animation.elementIds.count(fill->color) > 0))) ||
-      (stroke != nullptr &&
-       (_ctx->animation.elementIds.count(stroke) > 0 ||
-        (stroke->color != nullptr && _ctx->animation.elementIds.count(stroke->color) > 0)))) {
+  float minX = std::numeric_limits<float>::max();
+  float minY = std::numeric_limits<float>::max();
+  float maxX = std::numeric_limits<float>::lowest();
+  float maxY = std::numeric_limits<float>::lowest();
+  bool hasAny = false;
+  for (const auto& draw : draws) {
+    float pad = StrokeExtentPad(draw.stroke);
+    float x0 = 0, y0 = 0, sw = 0, sh = 0;
+    if (ComputeGeosBoundingBox(draw.geos, pad, true, x0, y0, sw, sh)) {
+      minX = std::min(minX, x0);
+      minY = std::min(minY, y0);
+      maxX = std::max(maxX, x0 + sw);
+      maxY = std::max(maxY, y0 + sh);
+      hasAny = true;
+    }
+  }
+  if (!hasAny || maxX <= minX || maxY <= minY) {
     return false;
   }
-  renderSVG(out, geos, fill, stroke, alpha, BlendMode::Normal, nullptr, MergePathMode::Append);
+  float viewX = std::floor(minX);
+  float viewY = std::floor(minY);
+  float viewW = std::ceil(maxX) - viewX;
+  float viewH = std::ceil(maxY) - viewY;
+  float parentX = total.a * viewX + total.tx;
+  float parentY = total.d * viewY + total.ty;
+  float parentW = viewW * total.a;
+  float parentH = viewH * total.d;
+  std::string svgStyle =
+      "position:absolute;left:" + CssFloatToString(parentX + _ctx->savedChildLayerOffsetX) +
+      "px;top:" + CssFloatToString(parentY + _ctx->savedChildLayerOffsetY) + "px";
+  if (draws.size() > 1 && (!_ctx->fadeVars.empty() || alpha < 1.0f)) {
+    svgStyle += PaintOpacityCss(_ctx->fadeVars, alpha);
+  }
+  out.openTag("svg");
+  out.addAttr("width", CssFloatToString(parentW));
+  out.addAttr("height", CssFloatToString(parentH));
+  out.addAttr("viewBox", CssFloatToString(viewX) + " " + CssFloatToString(viewY) + " " +
+                             CssFloatToString(viewW) + " " + CssFloatToString(viewH));
+  out.addAttr("style", svgStyle);
+  out.closeTagStart();
+  if (draws.size() == 1) {
+    auto& draw = draws.front();
+    emitSVGContent(out, draw.geos, draw.fill, draw.stroke, alpha, draw.trim, viewX, viewY, viewW,
+                   viewH, false);
+  } else {
+    for (const auto& draw : draws) {
+      float dx0 = viewX, dy0 = viewY, dsw = viewW, dsh = viewH;
+      ComputeGeosBoundingBox(draw.geos, StrokeExtentPad(draw.stroke), true, dx0, dy0, dsw, dsh);
+      emitSVGContent(out, draw.geos, draw.fill, draw.stroke, 1.0f, draw.trim, dx0, dy0, dsw, dsh,
+                     false);
+    }
+  }
+  out.closeTag();
   return true;
 }
 
