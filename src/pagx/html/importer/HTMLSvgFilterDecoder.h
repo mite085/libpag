@@ -29,6 +29,7 @@ class HTMLDiagnosticSink;
 class HTMLInlineSvgEmitter;
 class HTMLValueParser;
 class LayerFilter;
+class DropShadowStyle;
 class PAGXDocument;
 
 /**
@@ -65,6 +66,14 @@ class HTMLSvgFilterDecoder {
    * when the id is unknown or the primitive graph does not fold entirely into exporter templates.
    */
   std::vector<LayerFilter*> decode(const std::string& filterId);
+
+  /**
+   * Decodes the SVG `<filter>` shape emitted for a single static `DropShadowStyle` with
+   * `showBehindLayer=false`: opaque-alpha pre-pass, blur, offset, colour tint, `feComposite out`
+   * clip and the final `feMerge` with `SourceGraphic`. Returns nullptr when the filter does not
+   * match this exact template, leaving it for the generic `LayerFilter` decoder.
+   */
+  DropShadowStyle* decodeDropShadowStyle(const std::string& filterId);
 
  private:
   HTMLDiagnosticSink& _diagnostics;

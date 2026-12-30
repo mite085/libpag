@@ -877,6 +877,8 @@ void HTMLLayerBuilder::applyLayerAttributes(Layer* layer, const std::shared_ptr<
         // recover the blend mode from the marker id and drop the filter.
         if (step.refId.compare(0, 8, "pagx_pd_") == 0) {
           layer->blendMode = BlendMode::PlusDarker;
+        } else if (auto* shadowStyle = _filterDecoder.decodeDropShadowStyle(step.refId)) {
+          layer->styles.push_back(shadowStyle);
         } else {
           auto decoded = _filterDecoder.decode(step.refId);
           for (auto* f : decoded) {

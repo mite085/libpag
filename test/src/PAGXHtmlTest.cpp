@@ -11333,6 +11333,24 @@ CLI_TEST(PAGXHtmlTest, StaticContourMaskKeepsTheAuthoredBox) {
       << html;
 }
 
+CLI_TEST(PAGXHtmlTest, StaticContourMaskResolvesPercentGeometry) {
+  const char* xml = R"(<pagx width="344" height="120">
+    <Layer width="344" height="120" mask="@mask0" maskType="contour">
+      <Rectangle width="100%" height="100%" roundness="12"/>
+      <Fill color="#FFFFFF"/>
+      <Layer id="mask0" width="100%" height="100%" includeInLayout="false">
+        <Rectangle width="100%" height="100%" roundness="12"/>
+        <Fill color="#FFFFFF"/>
+      </Layer>
+    </Layer>
+  </pagx>)";
+
+  pagx::HTMLExportOptions options;
+  auto html = LoadXMLAndConvert(xml, options, false);
+  ASSERT_FALSE(html.empty());
+  EXPECT_NE(html.find("<rect width=\"344\" height=\"120\" rx=\"12\"/>"), std::string::npos) << html;
+}
+
 // ConicGradient.startAngle has no CSS form: the node is rasterized as an image, so its animation is
 // simply not exported. The export must still succeed and match the static output byte for byte.
 CLI_TEST(PAGXHtmlTest, ConicGradientStartAngleAnimationIsNotExported) {

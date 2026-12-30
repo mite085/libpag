@@ -31,6 +31,7 @@
 #include "pagx/nodes/BlurFilter.h"
 #include "pagx/nodes/ColorMatrixFilter.h"
 #include "pagx/nodes/DropShadowFilter.h"
+#include "pagx/nodes/DropShadowStyle.h"
 #include "pagx/nodes/InnerShadowFilter.h"
 #include "pagx/nodes/TextureFilter.h"
 #include "pagx/svg/SVGBlendMode.h"
@@ -718,6 +719,93 @@ HTMLSvgFilterDecoder::HTMLSvgFilterDecoder(HTMLDiagnosticSink& sink,
 
 void HTMLSvgFilterDecoder::bindDocument(PAGXDocument* document) {
   _document = document;
+}
+
+DropShadowStyle* HTMLSvgFilterDecoder::decodeDropShadowStyle(const std::string& filterId) {
+  auto filterNode = _svgEmitter.lookupSharedDef(filterId);
+  if (!NameIs(filterNode, "filter")) {
+    return nullptr;
+  }
+  FilterGraph graph;
+  graph.build(filterNode);
+  if (graph.primitives.size() != 6) {
+    return nullptr;
+  }
+  int alphaIndex = -1;
+  for (size_t i = 0; i < graph.primitives.size(); i++) {
+    const auto& prim = graph.primitives[i];
+    if (IsAlphaExtractMatrix(prim.node) && graph.producerOf(prim.in) == kBuiltinAlpha) {
+      if (alphaIndex >= 0) {
+        return nullptr;
+      }
+      alphaIndex = static_cast<int>(i);
+    }
+  }
+  if (alphaIndex != 0) {
+    // The exporter fixes the alpha pre-pass as the first primitive; requiring it there keeps this
+    // decoder narrow to exporter-generated style shadows instead of arbitrary SVG filter graphs.
+    return nullptr;
+  }
+  int blurIndex = -1;
+  int offsetIndex = -1;
+  int tintIndex = -1;
+  int compositeIndex = -1;
+  int mergeIndex = -1;
+  for (size_t i = 0; i < graph.primitives.size(); i++) {
+    const auto& prim = graph.primitives[i];
+    if (NameIs(prim.node, "feGaussianBlur") && graph.producerOf(prim.in) == alphaIndex) {
+      if (blurIndex >= 0) return nullptr;
+      blurIndex = static_cast<int>(i);
+    } else if (NameIs(prim.node, "feOffset") && blurIndex >= 0 &&
+               graph.producerOf(prim.in) == blurIndex) {
+      if (offsetIndex >= 0) return nullptr;
+      offsetIndex = static_cast<int>(i);
+    } else if (IsDropColorMatrix(prim.node) && graph.producerOf(prim.in) == offsetIndex) {
+      if (tintIndex >= 0) return nullptr;
+      tintIndex = static_cast<int>(i);
+    } else if (NameIs(prim.node, "feComposite") && Trim(Attr(prim.node, "operator")) == "out" &&
+               graph.producerOf(prim.in) == tintIndex && graph.producerOf(prim.in2) == alphaIndex) {
+      if (compositeIndex >= 0) return nullptr;
+      compositeIndex = static_cast<int>(i);
+    } else if (NameIs(prim.node, "feMerge")) {
+      if (mergeIndex >= 0) return nullptr;
+      mergeIndex = static_cast<int>(i);
+    }
+  }
+  if (blurIndex < 0 || offsetIndex < 0 || tintIndex < 0 || compositeIndex < 0 || mergeIndex < 0) {
+    return nullptr;
+  }
+  // The `feComposite out` stage is what distinguishes a `showBehindLayer=false` style shadow from
+  // the generic DropShadowFilter template (which merges the shadow directly under the source).
+  auto mergeChildren = ElementChildren(graph.primitives[static_cast<size_t>(mergeIndex)].node);
+  if (mergeChildren.size() != 2) {
+    return nullptr;
+  }
+  bool hasShadow = false;
+  bool hasSource = false;
+  for (const auto& child : mergeChildren) {
+    if (!NameIs(child, "feMergeNode")) return nullptr;
+    std::string in = Trim(Attr(child, "in"));
+    if (in == graph.outputNameOf(compositeIndex)) {
+      hasShadow = true;
+    } else if (in == kSourceGraphic) {
+      hasSource = true;
+    } else {
+      return nullptr;
+    }
+  }
+  if (!hasShadow || !hasSource) {
+    return nullptr;
+  }
+  auto* style = _document->makeNode<DropShadowStyle>();
+  const auto& blurNode = graph.primitives[static_cast<size_t>(blurIndex)].node;
+  ReadBlurStdDeviation(blurNode, style->blurX, style->blurY);
+  const auto& offsetNode = graph.primitives[static_cast<size_t>(offsetIndex)].node;
+  style->offsetX = AttrFloat(offsetNode, "dx", 0);
+  style->offsetY = AttrFloat(offsetNode, "dy", 0);
+  style->color = ColorFromDropMatrix(graph.primitives[static_cast<size_t>(tintIndex)].node);
+  style->showBehindLayer = false;
+  return style;
 }
 
 std::vector<LayerFilter*> HTMLSvgFilterDecoder::decode(const std::string& filterId) {

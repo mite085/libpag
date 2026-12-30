@@ -12723,6 +12723,49 @@ PAG_TEST(PAGXHTMLImporterTest, SvgFilterRefDropShadowFloodColour) {
   EXPECT_NEAR(drop->color.alpha, 0.5f, 0.01f);
 }
 
+// The exporter serialises a static `DropShadowStyle` through an SVG `<filter>` shared by nested
+// content. The importer restores the style (including `showBehindLayer=false` from the
+// `feComposite out` stage) instead of dropping the filter or turning it into a LayerFilter.
+PAG_TEST(PAGXHTMLImporterTest, SvgFilterRefRebuildsDropShadowStyle) {
+  auto doc = ParseFromString(R"HTML(
+    <html><body style="width:80px;height:80px">
+      <svg style="position:absolute;width:0;height:0">
+        <defs>
+          <filter id="fs" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
+            <feColorMatrix in="SourceAlpha" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 255 0" result="opaqueAlpha"/>
+            <feGaussianBlur in="opaqueAlpha" stdDeviation="3 3" result="blur0"/>
+            <feOffset in="blur0" dy="2" result="off0"/>
+            <feColorMatrix in="off0" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0.149 0" result="shadow0"/>
+            <feComposite in="shadow0" in2="opaqueAlpha" operator="out" result="shadowClipped0"/>
+            <feMerge>
+              <feMergeNode in="shadowClipped0"/>
+              <feMergeNode in="SourceGraphic"/>
+            </feMerge>
+          </filter>
+        </defs>
+      </svg>
+      <div style="position:absolute;left:0;top:0;width:68px;height:68px;filter:url(#fs)"></div>
+    </body></html>
+  )HTML");
+  ASSERT_NE(doc, nullptr);
+  EXPECT_FALSE(HasDiagnosticContaining(doc, "uses primitives outside the supported set"));
+  auto* div = doc->layers.front()->children.back();
+  ASSERT_TRUE(div->filters.empty());
+  pagx::DropShadowStyle* style = nullptr;
+  for (auto* candidate : div->styles) {
+    if (auto* shadow = As<pagx::DropShadowStyle>(candidate)) {
+      style = shadow;
+    }
+  }
+  ASSERT_NE(style, nullptr);
+  EXPECT_FALSE(style->showBehindLayer);
+  EXPECT_FLOAT_EQ(style->offsetX, 0.0f);
+  EXPECT_FLOAT_EQ(style->offsetY, 2.0f);
+  EXPECT_FLOAT_EQ(style->blurX, 3.0f);
+  EXPECT_FLOAT_EQ(style->blurY, 3.0f);
+  EXPECT_NEAR(style->color.alpha, 0.149f, 0.01f);
+}
+
 // A chained <filter> (blur -> inner-shadow -> blend) decodes into three filters in pipeline order,
 // each sub-graph consuming the previous one's output by name. Proves multi-stage decomposition.
 PAG_TEST(PAGXHTMLImporterTest, SvgFilterRefChainedThreeFilters) {
