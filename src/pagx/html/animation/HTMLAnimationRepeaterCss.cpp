@@ -277,8 +277,8 @@ void EmitRepeaterTransformCssAtFrame(const DomTargetBundle& bundle, const Bundle
   RepeaterProgress progress = BuildRepeaterProgress(chSet, values, decls);
   std::string css = BuildCopyTransform(rep, chSet, values, coverage, progress);
   AppendScaleExpression(css, chSet, values, coverage, progress);
-  // An identity copy has no matrix to print; `none` keeps the stop valid instead of emitting an
-  // empty declaration the browser would drop.
+  // An identity copy has no matrix to print; an explicit zero translate keeps the stop valid and
+  // matches the scalar-track form used after a round trip.
   AppendCssDecl(decls, "transform", css.empty() ? "translate(0px, 0px)" : css);
   needsZeroOrigin =
       css.find("rotate(") != std::string::npos || css.find("scale(") != std::string::npos;
