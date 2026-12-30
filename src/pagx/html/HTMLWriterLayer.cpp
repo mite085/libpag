@@ -3268,8 +3268,6 @@ bool HTMLWriter::writeCollapsedInlineSvg(HTMLBuilder& out, const Layer* layer) {
   Matrix total = Matrix::Identity();
   float alpha = 1.0f;
   const Layer* leaf = nullptr;
-  std::string leafId = {};
-  std::string leafName = {};
   int wrapperCount = 0;
   for (const Layer* current = layer; current != nullptr;) {
     if (!current->visible || current->mask != nullptr || current->composition != nullptr ||
@@ -3294,8 +3292,6 @@ bool HTMLWriter::writeCollapsedInlineSvg(HTMLBuilder& out, const Layer* layer) {
         return false;
       }
       leaf = current;
-      leafId = current->id;
-      leafName = current->name;
       break;
     }
     if (!current->id.empty() || !current->name.empty() || current->children.size() != 1) {
