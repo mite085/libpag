@@ -3062,7 +3062,7 @@ CLI_TEST(PAGXHtmlTest, InlineSvgWrapperKeepsNamedScaledGroupLeaf) {
   EXPECT_EQ(CountOccurrences(html, "<path"), 2u) << html;
   auto leaf = FindTagContaining(html, "id=\"logo\"");
   EXPECT_NE(leaf.find("name=\"Logo\""), std::string::npos) << html;
-  EXPECT_NE(leaf.find("transform:scaleX(2)"), std::string::npos) << html;
+  EXPECT_NE(leaf.find("scale(2,1)"), std::string::npos) << html;
   EXPECT_NE(html.find("fill=\"#FF0000\""), std::string::npos) << html;
   EXPECT_NE(html.find("stroke=\"#000000\""), std::string::npos) << html;
 }
