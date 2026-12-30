@@ -22,7 +22,7 @@ const {
   pagxBoxShadowToFilter,
   pagxResolveWaapiEasing,
   pagxUniformKeyframeEasing,
-  pagxTranslateVarAxes,
+  pagxCollectWAAPI,
   pagxBuildCanonicalAnimation,
   pagxTransitionDescriptorFromBags,
   pagxOverlayDisturbsFlow,
@@ -694,30 +694,28 @@ describe('pagxBuildCanonicalAnimation', () => {
   });
 });
 
-describe('pagxTranslateVarAxes', () => {
-  test('reads the x / y variable names from a PAGX translate(var(), var()) composition', () => {
-    const el = {
-      style: {
-        getPropertyValue(prop) {
-          return prop === 'transform'
-            ? 'translate(var(--pagx_box_0-x, 0px), var(--pagx_box_1-y, 0px))'
-            : '';
-        },
-      },
-      getAttribute: () => null,
+describe('pagxCollectWAAPI', () => {
+  test('keeps effect easing when keyframes have default linear easing', () => {
+    const target = { nodeType: 1, getBoundingClientRect: () => ({ width: 20, height: 20 }) };
+    const effect = {
+      target,
+      getComputedTiming: () => ({ duration: 1000, iterations: 1 }),
+      getTiming: () => ({ easing: 'ease-in' }),
+      getKeyframes: () => [
+        { computedOffset: 0, opacity: '0', easing: 'linear' },
+        { computedOffset: 1, opacity: '1', easing: 'linear' },
+      ],
     };
-    expect(pagxTranslateVarAxes(el)).toEqual({
-      x: '--pagx_box_0-x',
-      y: '--pagx_box_1-y',
-    });
-  });
-
-  test('returns null for non-translate or literal arguments', () => {
-    const el = {
-      style: { getPropertyValue: () => 'translate(20px, 60px)' },
-      getAttribute: () => null,
-    };
-    expect(pagxTranslateVarAxes(el)).toBeNull();
+    const original = global.document;
+    global.document = { getAnimations: () => [{ effect }] };
+    try {
+      const captured = [];
+      pagxCollectWAAPI(captured, new Set(), 2);
+      expect(captured).toHaveLength(1);
+      expect(captured[0].timing).toBe('ease-in');
+    } finally {
+      global.document = original;
+    }
   });
 });
 

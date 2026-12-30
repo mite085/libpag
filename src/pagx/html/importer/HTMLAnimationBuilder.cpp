@@ -353,33 +353,32 @@ void ParseAnimationShorthand(const std::string& value, AnimationSpec& spec, bool
   }
 }
 
-// Returns the i-th item from an animation longhand list, cycling the list the way CSS repeats a
-// shorter list to match the animation-name count. Commas nested inside functions such as
-// cubic-bezier() stay intact via SplitTopLevelCommas.
-std::string AnimationLonghandValueAt(const std::unordered_map<std::string, std::string>& style,
-                                     const char* key, size_t index, bool& multiple) {
+// Returns the first item from an animation longhand list and records when the declaration contains
+// more than one animation. Commas nested inside functions such as cubic-bezier() are preserved.
+std::string FirstAnimationLonghandValue(const std::unordered_map<std::string, std::string>& style,
+                                        const char* key, bool& multiple) {
   std::string value = GetTrimmed(style, key);
   if (value.empty()) return value;
   auto entries = SplitTopLevelCommas(value);
   if (entries.size() > 1) multiple = true;
-  if (entries.empty()) return {};
-  return Trim(entries[index % entries.size()]);
+  return entries.empty() ? std::string() : Trim(entries.front());
 }
 
-// Applies longhand `animation-*` declarations for the animation at `index` on top of `spec`.
-void ApplyAnimationLonghandsAt(const std::unordered_map<std::string, std::string>& style,
-                               AnimationSpec& spec, size_t index, bool& multiple) {
-  std::string name = AnimationLonghandValueAt(style, "animation-name", index, multiple);
+// Applies longhand `animation-*` declarations on top of `spec` (longhands win over the shorthand
+// for any property they specify, matching CSS cascade for individual declarations). Only the first
+// list item is imported, consistently with the shorthand path.
+void ApplyAnimationLonghands(const std::unordered_map<std::string, std::string>& style,
+                             AnimationSpec& spec, bool& multiple) {
+  std::string name = FirstAnimationLonghandValue(style, "animation-name", multiple);
   if (!name.empty() && ToLower(name) != "none") spec.name = name;
-  std::string dur = AnimationLonghandValueAt(style, "animation-duration", index, multiple);
+  std::string dur = FirstAnimationLonghandValue(style, "animation-duration", multiple);
   float seconds = 0.0f;
   if (!dur.empty() && ParseTimeSeconds(dur, seconds)) spec.durationSeconds = seconds;
-  std::string delay = AnimationLonghandValueAt(style, "animation-delay", index, multiple);
+  std::string delay = FirstAnimationLonghandValue(style, "animation-delay", multiple);
   if (!delay.empty() && ParseTimeSeconds(delay, seconds)) spec.delaySeconds = seconds;
-  std::string timing =
-      AnimationLonghandValueAt(style, "animation-timing-function", index, multiple);
+  std::string timing = FirstAnimationLonghandValue(style, "animation-timing-function", multiple);
   if (!timing.empty()) spec.timingFunction = ToLower(timing);
-  std::string iter = AnimationLonghandValueAt(style, "animation-iteration-count", index, multiple);
+  std::string iter = FirstAnimationLonghandValue(style, "animation-iteration-count", multiple);
   if (!iter.empty()) {
     if (ToLower(iter) == "infinite") {
       spec.iterationInfinite = true;
@@ -392,151 +391,13 @@ void ApplyAnimationLonghandsAt(const std::unordered_map<std::string, std::string
       }
     }
   }
-  std::string dir = AnimationLonghandValueAt(style, "animation-direction", index, multiple);
+  std::string dir = FirstAnimationLonghandValue(style, "animation-direction", multiple);
   if (!dir.empty()) spec.direction = ToLower(dir);
-  std::string fillMode = AnimationLonghandValueAt(style, "animation-fill-mode", index, multiple);
+  std::string fillMode = FirstAnimationLonghandValue(style, "animation-fill-mode", multiple);
   if (!fillMode.empty()) {
     std::string lc = ToLower(fillMode);
     if (IsFillModeKeyword(lc)) spec.fillMode = lc;
   }
-}
-
-// Applies longhand `animation-*` declarations on top of `spec` (longhands win over the shorthand
-// for any property they specify, matching CSS cascade for individual declarations). Only the first
-// list item is imported, consistently with the shorthand path.
-void ApplyAnimationLonghands(const std::unordered_map<std::string, std::string>& style,
-                             AnimationSpec& spec, bool& multiple) {
-  ApplyAnimationLonghandsAt(style, spec, 0, multiple);
-}
-
-// Parses the element's full comma-separated animation list (shorthand or longhands). The generic
-// element path still consumes only the first entry; the custom-property track path below uses every
-// entry because PAGX emits one registered-property track per pose axis.
-void ParseAnimationSpecList(const std::unordered_map<std::string, std::string>& style,
-                            std::vector<AnimationSpec>& specs, bool& multiple) {
-  std::string shorthand = GetTrimmed(style, "animation");
-  if (!shorthand.empty()) {
-    auto entries = SplitTopLevelCommas(shorthand);
-    multiple = entries.size() > 1;
-    for (const auto& entry : entries) {
-      AnimationSpec spec = {};
-      bool dummy = false;
-      ParseAnimationShorthand(entry, spec, dummy);
-      specs.push_back(spec);
-    }
-    if (entries.size() == 1 && !specs.empty()) {
-      bool longhandMultiple = false;
-      ApplyAnimationLonghandsAt(style, specs[0], 0, longhandMultiple);
-      if (longhandMultiple) multiple = true;
-    }
-    return;
-  }
-  std::string names = GetTrimmed(style, "animation-name");
-  if (names.empty()) return;
-  auto nameList = SplitTopLevelCommas(names);
-  multiple = nameList.size() > 1;
-  for (size_t i = 0; i < nameList.size(); i++) {
-    AnimationSpec spec = {};
-    std::string name = Trim(nameList[i]);
-    if (ToLower(name) != "none") spec.name = name;
-    ApplyAnimationLonghandsAt(style, spec, i, multiple);
-    specs.push_back(spec);
-  }
-}
-
-// True for the registered custom properties PAGX emits for a pure-translation pose: one
-// `--pagx_<anim>_<n>-x` / `-y` variable per axis, carrying pixel offsets that compose into the
-// element's translate().
-bool IsAxisTrackPropertyName(const std::string& prop) {
-  if (prop.rfind("--pagx_", 0) != 0) {
-    return false;
-  }
-  if (prop.size() <= 2) {
-    return false;
-  }
-  return prop.compare(prop.size() - 2, 2, "-x") == 0 || prop.compare(prop.size() - 2, 2, "-y") == 0;
-}
-
-// One sample of a custom-property axis track: the authored frame time, the pixel offset, and the
-// easing that drives the segment starting at this sample (carried as CSS `animation-timing-function`
-// on the stop when the track mixes curves and linear spans).
-struct TrackSample {
-  Frame time = 0;
-  float value = 0.0f;
-  ResolvedEasing easing = {};
-};
-
-// Builds one PAGX float channel from track samples, restoring per-segment interpolation: a bezier
-// segment writes the outgoing handle on its start key and the incoming handle on the next key, a
-// `steps(1, ...)` hold maps to Hold, and linear spans stay Linear.
-bool BuildTrackKeyframes(std::vector<TrackSample> samples, std::vector<Keyframe<float>>& keys) {
-  if (samples.size() < 2) {
-    return false;
-  }
-  std::stable_sort(samples.begin(), samples.end(),
-                   [](const TrackSample& a, const TrackSample& b) { return a.time < b.time; });
-  keys.clear();
-  keys.reserve(samples.size());
-  for (const auto& sample : samples) {
-    keys.push_back({sample.time, sample.value, KeyframeInterpolationType::Linear, {}, {}});
-  }
-  for (size_t i = 0; i + 1 < keys.size(); i++) {
-    const auto& easing = samples[i].easing;
-    if (easing.kind == ResolvedEasing::Kind::Bezier) {
-      keys[i].interpolation = KeyframeInterpolationType::Bezier;
-      keys[i].bezierOut = Point{easing.x1, easing.y1};
-      keys[i + 1].bezierIn = Point{easing.x2, easing.y2};
-    } else if (easing.kind == ResolvedEasing::Kind::Steps) {
-      keys[i].interpolation = KeyframeInterpolationType::Hold;
-    } else {
-      keys[i].interpolation = KeyframeInterpolationType::Linear;
-    }
-  }
-  return true;
-}
-
-// True when every animation entry targets a registered axis variable only (stops contain custom
-// property declarations and optional per-stop timing functions, never standard animatable props).
-bool IsVariableTrackAnimationSpecs(
-    const std::vector<AnimationSpec>& specs,
-    const std::unordered_map<std::string, CssKeyframesRule>& keyframes) {
-  if (specs.empty()) {
-    return false;
-  }
-  const AnimationSpec& first = specs.front();
-  for (const auto& spec : specs) {
-    if (spec.name.empty() || spec.durationSeconds <= 0.0f) {
-      return false;
-    }
-    if (spec.durationSeconds != first.durationSeconds || spec.delaySeconds != first.delaySeconds ||
-        spec.iterationInfinite != first.iterationInfinite ||
-        spec.iterationCount != first.iterationCount || spec.direction != first.direction ||
-        spec.fillMode != first.fillMode) {
-      return false;
-    }
-    auto kfIt = keyframes.find(spec.name);
-    if (kfIt == keyframes.end() || kfIt->second.stops.empty()) {
-      return false;
-    }
-    for (const auto& stop : kfIt->second.stops) {
-      std::unordered_map<std::string, std::string> decls;
-      ParseStyleString(stop.declarations, decls);
-      bool sawTrackProperty = false;
-      for (const auto& kv : decls) {
-        if (kv.first == "animation-timing-function") {
-          continue;
-        }
-        if (!IsAxisTrackPropertyName(kv.first)) {
-          return false;
-        }
-        sawTrackProperty = true;
-      }
-      if (!sawTrackProperty) {
-        return false;
-      }
-    }
-  }
-  return true;
 }
 
 constexpr float kPi = 3.14159265358979323846f;
@@ -1357,53 +1218,44 @@ bool HTMLAnimationBuilder::buildForElement(
   if (_document == nullptr || layer == nullptr || _keyframes == nullptr) return false;
 
   // Gather the animation spec from the shorthand and/or longhands.
-  std::vector<AnimationSpec> allSpecs;
-  bool allMultiple = false;
-  ParseAnimationSpecList(resolvedStyle, allSpecs, allMultiple);
-  bool variableTrackMode =
-      !allSpecs.empty() && IsVariableTrackAnimationSpecs(allSpecs, *_keyframes);
   AnimationSpec spec = {};
   bool multiple = false;
   auto shorthandIt = resolvedStyle.find("animation");
   bool hasShorthand = shorthandIt != resolvedStyle.end() && !Trim(shorthandIt->second).empty();
   bool hasLonghand = resolvedStyle.count("animation-name") > 0;
   if (!hasShorthand && !hasLonghand) return false;
-  if (variableTrackMode) {
-    spec = allSpecs.front();
-  } else {
-    if (hasShorthand) {
-      ParseAnimationShorthand(shorthandIt->second, spec, multiple);
+  if (hasShorthand) {
+    ParseAnimationShorthand(shorthandIt->second, spec, multiple);
+  }
+  ApplyAnimationLonghands(resolvedStyle, spec, multiple);
+  if (multiple) {
+    _diagnostics.warn(
+        "html: only the first animation in a comma-separated 'animation' list is imported "
+        "[subset:animation-multiple]");
+  }
+  // CSS allows a comma-separated list of timing functions to pair with the comma-separated
+  // animation list; we only support a single animation per element, so a list-valued timing
+  // function would otherwise be silently misparsed by ResolveTimingFunction. Detect a *top-level*
+  // comma (commas inside `cubic-bezier(...)` / `steps(...)` arguments do not count) and emit a
+  // diagnostic so authors aren't surprised that only the first easing is honoured.
+  {
+    int parenDepth = 0;
+    size_t topComma = std::string::npos;
+    for (size_t i = 0; i < spec.timingFunction.size(); i++) {
+      char c = spec.timingFunction[i];
+      if (c == '(') parenDepth++;
+      else if (c == ')') {
+        if (parenDepth > 0) parenDepth--;
+      } else if (c == ',' && parenDepth == 0) {
+        topComma = i;
+        break;
+      }
     }
-    ApplyAnimationLonghands(resolvedStyle, spec, multiple);
-    if (multiple) {
+    if (topComma != std::string::npos) {
       _diagnostics.warn(
-          "html: only the first animation in a comma-separated 'animation' list is imported "
+          "html: only the first animation-timing-function in a comma-separated list is imported "
           "[subset:animation-multiple]");
-    }
-    // CSS allows a comma-separated list of timing functions to pair with the comma-separated
-    // animation list; we only support a single animation per element, so a list-valued timing
-    // function would otherwise be silently misparsed by ResolveTimingFunction. Detect a *top-level*
-    // comma (commas inside `cubic-bezier(...)` / `steps(...)` arguments do not count) and emit a
-    // diagnostic so authors aren't surprised that only the first easing is honoured.
-    {
-      int parenDepth = 0;
-      size_t topComma = std::string::npos;
-      for (size_t i = 0; i < spec.timingFunction.size(); i++) {
-        char c = spec.timingFunction[i];
-        if (c == '(') parenDepth++;
-        else if (c == ')') {
-          if (parenDepth > 0) parenDepth--;
-        } else if (c == ',' && parenDepth == 0) {
-          topComma = i;
-          break;
-        }
-      }
-      if (topComma != std::string::npos) {
-        _diagnostics.warn(
-            "html: only the first animation-timing-function in a comma-separated list is imported "
-            "[subset:animation-multiple]");
-        spec.timingFunction = Trim(spec.timingFunction.substr(0, topComma));
-      }
+      spec.timingFunction = Trim(spec.timingFunction.substr(0, topComma));
     }
   }
   if (spec.name.empty()) return false;
@@ -1448,12 +1300,6 @@ bool HTMLAnimationBuilder::buildForElement(
   } else if (easing.kind == ResolvedEasing::Kind::Bezier) {
     interp = KeyframeInterpolationType::Bezier;
   }
-  if (variableTrackMode) {
-    // Each axis carries its own per-segment easing; the element-level timing must not overwrite it.
-    easing = {};
-    interp = KeyframeInterpolationType::Linear;
-  }
-
   long long durationFrames = std::llround(spec.durationSeconds * kFrameRate);
   long long delayFrames =
       resolveDelayFrames(spec.delaySeconds, durationFrames, AnimationLoopMode(spec),
@@ -1535,59 +1381,7 @@ bool HTMLAnimationBuilder::buildForElement(
   const HTMLElementAnchor keyframeAnchor = ResolveElementAnchor(
       GetTrimmed(resolvedStyle, "transform-origin"), reference, layer, _valueParser);
 
-  if (variableTrackMode) {
-    std::vector<TrackSample> xSamples;
-    std::vector<TrackSample> ySamples;
-    for (const auto& trackSpec : allSpecs) {
-      auto trackIt = _keyframes->find(trackSpec.name);
-      if (trackIt == _keyframes->end()) continue;
-      std::vector<CssKeyframeStop> trackStops = trackIt->second.stops;
-      bool trackReversed =
-          (trackSpec.direction == "reverse" || trackSpec.direction == "alternate-reverse");
-      if (trackReversed) {
-        for (auto& s : trackStops) s.percent = 100.0f - s.percent;
-      }
-      std::stable_sort(trackStops.begin(), trackStops.end(), KeyframeStopLess);
-      for (const auto& stop : trackStops) {
-        Frame time = static_cast<Frame>(
-            delayFrames + std::llround(stop.percent / 100.0f * static_cast<float>(durationFrames)));
-        std::unordered_map<std::string, std::string> decls;
-        ParseStyleString(stop.declarations, decls);
-        std::string timingToken = trackSpec.timingFunction;
-        auto timingIt = decls.find("animation-timing-function");
-        if (timingIt != decls.end() && !Trim(timingIt->second).empty()) {
-          timingToken = ToLower(Trim(timingIt->second));
-        }
-        ResolvedEasing segmentEasing = ResolveTimingFunction(timingToken, &_diagnostics);
-        if (trackReversed) ReverseEasing(segmentEasing);
-        bool hasX = false;
-        bool hasY = false;
-        float valueX = 0.0f;
-        float valueY = 0.0f;
-        for (const auto& kv : decls) {
-          if (kv.first == "animation-timing-function" || !IsAxisTrackPropertyName(kv.first)) {
-            continue;
-          }
-          float value = _valueParser.parseAbsoluteLengthPx(kv.second, false);
-          if (!std::isfinite(value)) continue;
-          if (kv.first.compare(kv.first.size() - 2, 2, "-x") == 0) {
-            hasX = true;
-            valueX = value;
-          } else {
-            hasY = true;
-            valueY = value;
-          }
-        }
-        if (hasX) xSamples.push_back({time, valueX, segmentEasing});
-        if (hasY) ySamples.push_back({time, valueY, segmentEasing});
-      }
-    }
-    if (!BuildTrackKeyframes(xSamples, xKeys)) xKeys.clear();
-    if (!BuildTrackKeyframes(ySamples, yKeys)) yKeys.clear();
-    if (xKeys.empty() && yKeys.empty()) return false;
-  }
   for (const auto& stop : stops) {
-    if (variableTrackMode) break;
     Frame time = static_cast<Frame>(
         delayFrames + std::llround(stop.percent / 100.0f * static_cast<float>(durationFrames)));
     std::unordered_map<std::string, std::string> decls;

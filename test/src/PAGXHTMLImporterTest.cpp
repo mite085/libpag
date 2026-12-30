@@ -8400,46 +8400,17 @@ PAG_TEST(PAGXHTMLImporterTest, AnimationCubicBezierSetsBezierInterpolation) {
   EXPECT_NEAR(ch->keyframes.back().bezierIn.x, 0.58f, kEps);
 }
 
-PAG_TEST(PAGXHTMLImporterTest, AnimationPoseVariableTracksKeepPerAxisEasing) {
+PAG_TEST(PAGXHTMLImporterTest, UnusedCustomPropertyDoesNotAnimatePosition) {
   auto doc = ParseRaw(R"HTML(
     <html><head><style>
-      @keyframes pagxAnim0 {
-        0% { --pagx_box_0-x: 0px; animation-timing-function: cubic-bezier(0.42, 0, 0.58, 1); }
-        0.1667% { --pagx_box_0-x: 200px; }
-        100% { --pagx_box_0-x: 200px; }
-      }
-      @keyframes pagxAnim1 {
-        0% { --pagx_box_1-y: 0px; }
-        100% { --pagx_box_1-y: 60px; }
-      }
+      @keyframes slide { from { --pagx_fake-x: 0px; } to { --pagx_fake-x: 100px; } }
     </style></head>
-    <body style="width:320px;height:200px">
-      <div id="box" style="position:absolute;left:20px;top:70px;width:40px;height:40px;
-          transform:translate(var(--pagx_box_0-x, 0px), var(--pagx_box_1-y, 0px));
-          animation-name:pagxAnim0, pagxAnim1;animation-duration:100s, 100s;
-          animation-timing-function:linear, linear;animation-iteration-count:1, 1;
-          animation-direction:normal, normal;animation-delay:0s, 0s;
-          animation-fill-mode:both, both"></div>
+    <body style="width:100px;height:100px">
+      <div style="width:20px;height:20px;background:red;animation:slide 1s linear both"></div>
     </body></html>
   )HTML");
   ASSERT_NE(doc, nullptr);
-  ASSERT_EQ(doc->animations.size(), 1u);
-  auto* anim = static_cast<pagx::Animation*>(doc->animations.front());
-  auto* xCh = dynamic_cast<pagx::TypedChannel<float>*>(FindChannel(anim, "x"));
-  auto* yCh = dynamic_cast<pagx::TypedChannel<float>*>(FindChannel(anim, "y"));
-  ASSERT_NE(xCh, nullptr);
-  ASSERT_NE(yCh, nullptr);
-  ASSERT_EQ(xCh->keyframes.size(), 2u);
-  EXPECT_EQ(xCh->keyframes.front().time, 0);
-  EXPECT_EQ(xCh->keyframes.back().time, 10);
-  EXPECT_EQ(xCh->keyframes.front().interpolation, pagx::KeyframeInterpolationType::Bezier);
-  EXPECT_NEAR(xCh->keyframes.front().bezierOut.x, 0.42f, kEps);
-  EXPECT_NEAR(xCh->keyframes.back().bezierIn.x, 0.58f, kEps);
-  ASSERT_EQ(yCh->keyframes.size(), 2u);
-  EXPECT_EQ(yCh->keyframes.front().time, 0);
-  EXPECT_EQ(yCh->keyframes.back().time, 6000);
-  EXPECT_EQ(yCh->keyframes.front().interpolation, pagx::KeyframeInterpolationType::Linear);
-  EXPECT_FALSE(HasDiagnosticContaining(doc, "subset:animation-multiple"));
+  EXPECT_TRUE(doc->animations.empty());
 }
 
 PAG_TEST(PAGXHTMLImporterTest, AnimationInvalidCubicBezierFallsBackToLinear) {
