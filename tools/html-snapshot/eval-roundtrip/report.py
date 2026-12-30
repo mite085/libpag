@@ -64,6 +64,166 @@ def structure_tags(report):
     ]
 
 
+def is_stable_mid_report(report):
+    """True for cases filtered out of the triage page.
+
+    The first transition grades "中" (yellow) and all later transitions are green with
+    identical normalized HTML: the first-round normalization is acceptable and later rounds
+    do not drift, so keeping the full raw HTML columns only bloats the report.
+    """
+    transitions = report.get("structure", {}).get("transitions", [])
+    if not transitions or transitions[0].get("tier") != "yellow":
+        return False
+    if any(t.get("tier") != "green" for t in transitions[1:]):
+        return False
+    gens = sorted(report.get("generations", []), key=lambda g: g.get("round", 0))
+    hashes = []
+    for generation in gens:
+        if generation.get("round", 0) < 2:
+            continue
+        html_metrics = generation.get("html") or {}
+        if html_metrics.get("content_hash"):
+            hashes.append(html_metrics.get("content_hash"))
+    if len(set(hashes)) > 1:
+        return False
+    return True
+
+
+def resource_chapter(seed_file: str, fallback: str = ""):
+    """Maps a resource path to (group_id, group_title, chapter_id, chapter_title)."""
+    rel = (seed_file or "").replace("\\", "/")
+    if rel.startswith("resources/"):
+        rel = rel[len("resources/"):]
+    parts = [part for part in rel.split("/") if part]
+    root = parts[0] if parts else ""
+    dirs = parts[1:-1] if len(parts) > 1 else []
+    if root == "pagx_to_html":
+        group = ("pagx", "PAGX 资源（resources/pagx_to_html）")
+        if not dirs:
+            return (*group, "pagx-root", "PAGX · 顶层静态")
+        if dirs[0] == "unit":
+            return (*group, "pagx-unit", "PAGX · unit")
+        if dirs[0] == "animations":
+            sub = dirs[1] if len(dirs) > 1 else "misc"
+            return (*group, f"pagx-anim-{sub}", f"PAGX · animations/{sub}")
+        return (*group, "pagx-" + "-".join(dirs), "PAGX · " + "/".join(dirs))
+    if root == "html":
+        group = ("html", "HTML 资源（resources/html）")
+        if not dirs:
+            return (*group, "html-root", "HTML · 顶层")
+        if dirs[0] == "animations":
+            sub = dirs[1] if len(dirs) > 1 else "misc"
+            return (*group, f"html-anim-{sub}", f"HTML · animations/{sub}")
+        if dirs[0] == "cases":
+            sub = dirs[1] if len(dirs) > 1 else "misc"
+            return (*group, f"html-cases-{sub}", f"HTML · cases/{sub}")
+        if dirs[0] == "corpus":
+            if len(dirs) == 1:
+                return (*group, "html-corpus", "HTML · corpus")
+            corpus = dirs[1]
+            if corpus in ("cli", "generated"):
+                sub = dirs[2] if len(dirs) > 2 else "root"
+                prefix = "html-cli" if corpus == "cli" else "html-gen"
+                return (*group, f"{prefix}-{sub}", f"HTML · corpus/{corpus}/{sub}")
+            if corpus == "websites":
+                return (*group, "html-websites", "HTML · corpus/websites")
+            return (*group, f"html-corpus-{corpus}", f"HTML · corpus/{corpus}")
+        return (*group, "html-" + "-".join(dirs), "HTML · " + "/".join(dirs))
+    other = ("other", "其他资源")
+    if fallback:
+        return (*other, fallback, fallback)
+    return (*other, "uncategorized", "未分类")
+
+
+def chapter_sort_key(group_id: str, chapter_id: str):
+    if group_id == "pagx":
+        if chapter_id == "pagx-root":
+            return (0, "")
+        if chapter_id == "pagx-unit":
+            return (1, "")
+        if chapter_id.startswith("pagx-anim-"):
+            return (2, chapter_id[len("pagx-anim-"):])
+        return (3, chapter_id)
+    if group_id == "html":
+        if chapter_id == "html-root":
+            return (0, "")
+        if chapter_id.startswith("html-anim-"):
+            return (1, chapter_id[len("html-anim-"):])
+        if chapter_id.startswith("html-cases-"):
+            return (2, chapter_id[len("html-cases-"):])
+        if chapter_id.startswith("html-cli-"):
+            return (3, chapter_id[len("html-cli-"):])
+        if chapter_id.startswith("html-gen-"):
+            return (4, chapter_id[len("html-gen-"):])
+        if chapter_id == "html-websites":
+            return (5, "")
+        return (6, chapter_id)
+    return (0, chapter_id)
+
+
+def case_filter_data(report, raw_texts, lines_per_column):
+    transitions = report.get("structure", {}).get("transitions", [])
+    gens = sorted(report.get("generations", []), key=lambda g: g.get("round", 0))
+    struct_red = any(t.get("tier") == "red" for t in transitions)
+    depth_changed = any((t.get("depth_delta") or 0) != 0 for t in transitions)
+    late_changed = False
+    for transition in transitions:
+        if (transition.get("from_round") or 0) < 2:
+            continue
+        if (
+            transition.get("tier") != "green"
+            or transition.get("depth_delta")
+            or transition.get("element_delta")
+            or transition.get("shape_changed")
+            or transition.get("content_changed")
+            or transition.get("identity_changed")
+            or transition.get("kf_changed")
+            or transition.get("tag_delta")
+            or transition.get("style_deltas")
+            or transition.get("split_kind")
+        ):
+            late_changed = True
+            break
+    if not late_changed:
+        late_hashes = []
+        for generation in gens:
+            if generation.get("round", 0) < 2:
+                continue
+            hash_value = (generation.get("html") or {}).get("content_hash")
+            if hash_value:
+                late_hashes.append(hash_value)
+        if len(set(late_hashes)) > 1:
+            late_changed = True
+    present_lines = [
+        len(lines)
+        for raw, lines in zip(raw_texts, lines_per_column)
+        if raw is not None
+    ]
+    lines_changed = any(
+        present_lines[i] != present_lines[i - 1] for i in range(1, len(present_lines))
+    )
+    late_sizes = []
+    for generation, raw in zip(gens, raw_texts):
+        if generation.get("round", 0) >= 2 and raw is not None:
+            late_sizes.append(len(raw.encode("utf-8")))
+    if len(late_sizes) < 2:
+        late_sizes = [len(raw.encode("utf-8")) for raw in raw_texts if raw is not None]
+    size_growth = 0.0
+    if len(late_sizes) >= 2 and late_sizes[0] > 0:
+        size_growth = max(0.0, max(late_sizes[1:]) / late_sizes[0] - 1.0)
+    static_tier = (report.get("effect", {}).get("static") or {}).get("tier", "unknown")
+    anim_tier = (report.get("effect", {}).get("animation") or {}).get("tier", "")
+    return {
+        "struct_red": struct_red,
+        "late_changed": late_changed,
+        "depth_changed": depth_changed,
+        "lines_changed": lines_changed,
+        "size_growth": size_growth,
+        "static_tier": static_tier,
+        "anim_tier": anim_tier,
+    }
+
+
 def read_raw_lines(out_dir: Path, seed: str, round_index: int):
     path = out_dir / seed / f"H{round_index}.html"
     if not path.is_file():
@@ -130,19 +290,24 @@ def build_case_html(report, out_dir: Path) -> str:
     pagx_links = " ".join(
         f'<a href="{esc(seed)}/P{g["round"]}.pagx">P{g["round"]}.pagx</a>' for g in gens
     )
-    has_struct_red = any(t.get("tier") == "red" for t in report["structure"]["transitions"])
-    static_tier = (report.get("effect", {}).get("static") or {}).get("tier", "unknown")
-    anim_tier = (report.get("effect", {}).get("animation") or {}).get("tier", "")
+    metrics = case_filter_data(report, raw_texts, lines_per_column)
+    seed_file = report.get("seed_file", "")
 
     parts = [
         f'<section class="case" id="case-{esc(seed)}" '
-        f'data-struct-red="{"1" if has_struct_red else "0"}" '
-        f'data-static="{esc(static_tier)}" data-anim="{esc(anim_tier)}">',
+        f'data-struct-red="{"1" if metrics["struct_red"] else "0"}" '
+        f'data-late-changed="{"1" if metrics["late_changed"] else "0"}" '
+        f'data-depth-changed="{"1" if metrics["depth_changed"] else "0"}" '
+        f'data-lines-changed="{"1" if metrics["lines_changed"] else "0"}" '
+        f'data-size-growth="{metrics["size_growth"]:.6f}" '
+        f'data-static="{esc(metrics["static_tier"])}" data-anim="{esc(metrics["anim_tier"])}" '
+        f'data-seed-file="{esc(seed_file)}">',
         '<div class="case-head">',
         f'<h2>{esc(seed)}</h2>',
         f'<div class="tags">{"".join(tags)}</div>',
         f'<div class="files">HTML：{html_links} · PAGX：{pagx_links} · '
         f'<a href="{esc(seed)}/frames/">frames/</a></div>',
+        f'<div class="case-path">{esc(seed_file)}</div>',
     ]
     toggles = []
     for generation in gens:
@@ -184,80 +349,96 @@ def build_case_html(report, out_dir: Path) -> str:
     return "\n".join(parts)
 
 
-DEFAULT_CHAPTER_TITLES = {
-    "overall": "整体：文档壳 / 纯色背景 / 画布裁剪",
-    "text": "文字",
-    "stroke-mask-clip": "描边 / 遮罩 / 裁剪 / 渐变",
-    "image-svg": "图片与 SVG",
-    "group-repeater": "组合变换 / 实例 / Repeater",
-    "filter-shadow": "滤镜与阴影",
-    "layout-scroll": "布局 / 边框 / 滚动裁剪",
-    "animation-3d": "动画与 3D",
-    "uncategorized": "未分类",
-}
-
-
-def load_categories(meta):
-    chapters = []
-    seed_category = {}
+def load_seed_order(meta):
     seed_order = {}
     manifest_path = meta.get("manifest") if isinstance(meta, dict) else None
     if manifest_path:
         path = Path(manifest_path)
         if path.is_file():
-            data = json.loads(path.read_text(encoding="utf-8"))
-            chapters = data.get("chapters", [])
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                data = {}
             for index, entry in enumerate(data.get("seeds", [])):
                 seed = entry.get("id")
-                if not seed:
-                    continue
-                seed_category[seed] = entry.get("category") or entry.get("family") or "uncategorized"
-                seed_order[seed] = index
-    return chapters, seed_category, seed_order
+                if seed and seed not in seed_order:
+                    seed_order[seed] = index
+    return seed_order
 
 
-def group_reports(reports, chapters, seed_category, seed_order):
-    titles = {chapter["id"]: chapter["title"] for chapter in chapters if chapter.get("id")}
-    for chapter_id, title in DEFAULT_CHAPTER_TITLES.items():
-        titles.setdefault(chapter_id, title)
-    order = [chapter["id"] for chapter in chapters if chapter.get("id")]
-    for chapter_id in DEFAULT_CHAPTER_TITLES:
-        if chapter_id not in order:
-            order.append(chapter_id)
+def group_reports_by_resource(reports, seed_order):
+    """Groups kept reports by their resource directory (new resources-based framework)."""
     groups = {}
     for report in reports:
         seed = report["seed"]
-        category = seed_category.get(seed) or report.get("category") or report.get("family") or "uncategorized"
-        if category not in order:
-            order.append(category)
-            titles.setdefault(category, category)
-        groups.setdefault(category, []).append(report)
+        fallback = report.get("category") or report.get("family") or "uncategorized"
+        group_id, group_title, chapter_id, chapter_title = resource_chapter(
+            report.get("seed_file", ""), fallback
+        )
+        group = groups.setdefault(
+            group_id, {"title": group_title, "chapters": {}}
+        )
+        chapter = group["chapters"].setdefault(
+            chapter_id, {"title": chapter_title, "items": []}
+        )
+        chapter["items"].append(report)
+    group_order = {"pagx": 0, "html": 1, "other": 2}
     ordered = []
-    for chapter_id in order:
-        items = groups.get(chapter_id)
-        if not items:
-            continue
-        items.sort(key=lambda r: (seed_order.get(r["seed"], 10 ** 9), r["seed"]))
-        ordered.append((chapter_id, titles.get(chapter_id, chapter_id), items))
+    for group_id, group in sorted(
+        groups.items(), key=lambda item: (group_order.get(item[0], 9), item[0])
+    ):
+        chapters = []
+        for chapter_id, chapter in sorted(
+            group["chapters"].items(),
+            key=lambda item: (chapter_sort_key(group_id, item[0]), item[0]),
+        ):
+            items = chapter["items"]
+            items.sort(
+                key=lambda r: (seed_order.get(r["seed"], 10 ** 9), r["seed"])
+            )
+            chapters.append((chapter_id, chapter["title"], items))
+        ordered.append((group_id, group["title"], chapters))
     return ordered
 
 
 def build_index_html(reports, meta, out_dir: Path) -> str:
-    chapters, seed_category, seed_order = load_categories(meta)
-    grouped = group_reports(reports, chapters, seed_category, seed_order)
-    toc_items = "\n".join(
-        f'<li><a href="#chapter-{esc(chapter_id)}">{esc(title)}</a> '
-        f'<span class="muted">（{len(items)}）</span></li>'
-        for chapter_id, title, items in grouped
-    )
-    cases = "\n".join(
-        f'<section class="chapter" id="chapter-{esc(chapter_id)}">'
-        f'<h2 class="chapter-title">{index}. {esc(title)} '
-        f'<span class="muted">{len(items)} 用例</span></h2>'
-        + "\n".join(build_case_html(report, out_dir) for report in items)
-        + "</section>"
-        for index, (chapter_id, title, items) in enumerate(grouped, 1)
-    )
+    total_count = len(reports)
+    kept_reports = [report for report in reports if not is_stable_mid_report(report)]
+    filtered_count = total_count - len(kept_reports)
+    seed_order = load_seed_order(meta)
+    grouped = group_reports_by_resource(kept_reports, seed_order)
+
+    toc_groups = []
+    chapter_sections = []
+    for group_id, group_title, chapters in grouped:
+        group_total = sum(len(items) for _, _, items in chapters)
+        toc_items = "\n".join(
+            f'<li data-chapter="{esc(chapter_id)}" data-total="{len(items)}">'
+            f'<a href="#chapter-{esc(chapter_id)}">{esc(chapter_title)}</a> '
+            f'<span class="muted toc-count">（{len(items)}）</span></li>'
+            for chapter_id, chapter_title, items in chapters
+        )
+        toc_groups.append(
+            f'<div class="toc-group" data-group="{esc(group_id)}">'
+            f'<div class="toc-group-title">{esc(group_title)} '
+            f'<span class="muted">（{group_total}）</span></div>'
+            f'<ol class="toc-list">{toc_items}</ol></div>'
+        )
+        for chapter_id, chapter_title, items in chapters:
+            cases_html = "\n".join(build_case_html(report, out_dir) for report in items)
+            chapter_sections.append(
+                f'<section class="chapter" id="chapter-{esc(chapter_id)}" '
+                f'data-chapter="{esc(chapter_id)}" data-total="{len(items)}">'
+                f'<h2 class="chapter-title">{esc(chapter_title)} '
+                f'<span class="muted"><span class="chapter-visible">{len(items)}</span>/'
+                f'<span class="chapter-total">{len(items)}</span> 用例</span></h2>'
+                f'\n{cases_html}</section>'
+            )
+    toc_html = "\n".join(toc_groups) or '<div class="muted">（无保留用例）</div>'
+    cases_html = "\n".join(chapter_sections)
+    if not cases_html:
+        cases_html = '<div class="empty">过滤后没有需要展示的用例。</div>'
+    rounds = meta.get("rounds", 0)
     return f"""<!DOCTYPE html>
 <html>
 <head>
@@ -271,6 +452,8 @@ def build_index_html(reports, meta, out_dir: Path) -> str:
   .toolbar button {{ font-size: 12px; padding: 4px 10px; border: 1px solid #cbd5e1; border-radius: 5px; background: #fff; cursor: pointer; }}
   .toolbar button:hover {{ background: #f1f5f9; }}
   .toolbar button.active {{ background: #1e293b; color: #fff; border-color: #1e293b; }}
+  .toolbar button .count {{ color: #64748b; font-size: 11px; margin-left: 3px; }}
+  .toolbar button.active .count {{ color: #cbd5e1; }}
   .legend {{ font-size: 11px; color: #64748b; margin-left: 8px; }}
   .legend .k {{ display: inline-block; padding: 0 5px; border-radius: 3px; }}
   .legend .k.add {{ background: #d1fae5; color: #065f46; }}
@@ -278,15 +461,21 @@ def build_index_html(reports, meta, out_dir: Path) -> str:
   .legend .k.chg {{ background: #fef3c7; color: #92400e; }}
   .toc {{ background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 8px 12px; margin: 6px 0 4px; }}
   .toc-title {{ font-size: 12px; font-weight: 600; color: #334155; margin-bottom: 2px; }}
-  .toc ol {{ margin: 0; padding-left: 22px; font-size: 12px; line-height: 1.7; }}
+  .toc-group {{ margin-top: 6px; }}
+  .toc-group-title {{ font-size: 12px; font-weight: 600; color: #0f172a; margin-bottom: 2px; }}
+  .toc-list {{ columns: 2 340px; column-gap: 24px; margin: 0; padding-left: 20px; font-size: 12px; line-height: 1.65; }}
+  .toc-list li {{ break-inside: avoid; }}
+  .toc-list li.hidden {{ display: none; }}
   .toc a {{ color: #2563eb; text-decoration: none; }}
   .toc a:hover {{ text-decoration: underline; }}
+  .toc .muted {{ color: #64748b; }}
   .chapter {{ margin-top: 18px; }}
   .chapter-title {{ font-size: 16px; margin: 0 0 2px; padding: 6px 8px; background: #e2e8f0; color: #0f172a; border-radius: 4px; }}
   .chapter-title .muted {{ font-size: 12px; font-weight: 400; margin-left: 6px; }}
   .case {{ border-top: 2px solid #cbd5e1; padding: 10px 0 14px; margin-top: 12px; }}
   .case-head {{ display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }}
   .case-head h2 {{ margin: 0; font-size: 15px; font-family: ui-monospace, Menlo, monospace; }}
+  .case-path {{ width: 100%; font-size: 11px; color: #94a3b8; margin-top: 1px; font-family: ui-monospace, Menlo, monospace; }}
   .tags {{ display: flex; gap: 5px; flex-wrap: wrap; }}
   .tag {{ font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 999px; white-space: nowrap; }}
   .tag.good {{ background: #dcfce7; color: #166534; }}
@@ -315,43 +504,87 @@ def build_index_html(reports, meta, out_dir: Path) -> str:
   .line.del {{ background: #fee2e2; color: #991b1b; }}
   .line.chg {{ background: #fef3c7; color: #92400e; }}
   .hidden {{ display: none !important; }}
+  .empty {{ padding: 18px; color: #64748b; }}
 </style>
 </head>
 <body>
 <h1>HTML 往返原始对比</h1>
-<div class="meta">{meta.get("case_count", 0)} 用例 · {meta.get("rounds", 0)} 轮（H1..H{meta.get("rounds", 0) + 1}）· 生成 {esc(meta.get("generated_at", ""))}</div>
+<div class="meta">保留 <span id="visible-count">{len(kept_reports)}</span> / 原始 {total_count} 用例（已过滤稳定中档 {filtered_count} 个）· {rounds} 轮（H1..H{rounds + 1}）· 生成 {esc(meta.get("generated_at", ""))}</div>
 <nav class="toc">
-  <div class="toc-title">目录</div>
-  <ol>
-{toc_items}
-  </ol>
+  <div class="toc-title">目录（按资源目录组织）</div>
+{toc_html}
 </nav>
 <div class="toolbar" id="toolbar">
-  <button data-filter="all" class="active">全部</button>
-  <button data-filter="struct-red">结构出现差</button>
-  <button data-filter="static-red">静态差异明显</button>
-  <button data-filter="anim-red">动画差异明显</button>
+  <button data-filter="all" class="active">全部<span class="count"></span></button>
+  <button data-filter="struct-red" title="任意一轮结构档位为差（嵌套深度变化）">结构出现差<span class="count"></span></button>
+  <button data-filter="late-changed" title="H2→H3 或 H3→H4 出现结构、内容、样式或关键帧变化">H2 后内容变化<span class="count"></span></button>
+  <button data-filter="depth-changed" title="H1 到 H4 任一轮嵌套深度发生变化">嵌套深度变化<span class="count"></span></button>
+  <button data-filter="lines-changed" title="H1 到 H4 相邻两代 HTML 行数发生变化">行数变化<span class="count"></span></button>
+  <button data-filter="size-growth" title="H2 起最大 HTML 体积相对 H2 增长超过 3%">体积膨胀 &gt;3%<span class="count"></span></button>
+  <button data-filter="static-red">静态差异明显<span class="count"></span></button>
+  <button data-filter="anim-red">动画差异明显<span class="count"></span></button>
   <span class="legend"><span class="k del">红</span> 下一轮被移除/替换 <span class="k add">绿</span> 相对上一轮新增/替换 <span class="k chg">黄</span> 本轮新增且下一轮又被移除</span>
 </div>
-{cases}
+{cases_html}
 <script>
 (function () {{
   var buttons = Array.prototype.slice.call(document.querySelectorAll('#toolbar button'));
   var cases = Array.prototype.slice.call(document.querySelectorAll('section.case'));
-  function apply(filter) {{
-    cases.forEach(function (el) {{
-      var show = true;
-      if (filter === 'struct-red') show = el.dataset.structRed === '1';
-      else if (filter === 'static-red') show = el.dataset.static === 'red';
-      else if (filter === 'anim-red') show = el.dataset.anim === 'red';
-      el.classList.toggle('hidden', !show);
+  var chapters = Array.prototype.slice.call(document.querySelectorAll('section.chapter'));
+  var tocItems = Array.prototype.slice.call(document.querySelectorAll('.toc li[data-chapter]'));
+  function matches(el, filter) {{
+    if (filter === 'all') return true;
+    if (filter === 'struct-red') return el.dataset.structRed === '1';
+    if (filter === 'late-changed') return el.dataset.lateChanged === '1';
+    if (filter === 'depth-changed') return el.dataset.depthChanged === '1';
+    if (filter === 'lines-changed') return el.dataset.linesChanged === '1';
+    if (filter === 'size-growth') return parseFloat(el.dataset.sizeGrowth || '0') > 0.03;
+    if (filter === 'static-red') return el.dataset.static === 'red';
+    if (filter === 'anim-red') return el.dataset.anim === 'red';
+    return true;
+  }}
+  function refreshToc() {{
+    var visibleCases = cases.filter(function (el) {{ return !el.classList.contains('hidden'); }}).length;
+    var visibleEl = document.getElementById('visible-count');
+    if (visibleEl) visibleEl.textContent = visibleCases;
+    chapters.forEach(function (chapter) {{
+      var chapterCases = Array.prototype.slice.call(chapter.querySelectorAll('section.case'));
+      var shown = chapterCases.filter(function (el) {{ return !el.classList.contains('hidden'); }}).length;
+      var total = chapterCases.length;
+      chapter.classList.toggle('hidden', shown === 0);
+      var v = chapter.querySelector('.chapter-visible');
+      var t = chapter.querySelector('.chapter-total');
+      if (v) v.textContent = shown;
+      if (t) t.textContent = total;
+      var cid = chapter.dataset.chapter;
+      var toc = null;
+      tocItems.forEach(function (li) {{ if (li.dataset.chapter === cid) toc = li; }});
+      if (toc) {{
+        toc.classList.toggle('hidden', shown === 0);
+        var count = toc.querySelector('.toc-count');
+        if (count) count.textContent = '（' + (shown === total ? total : shown + '/' + total) + '）';
+      }}
+    }});
+    document.querySelectorAll('.toc-group').forEach(function (group) {{
+      var visible = group.querySelectorAll('li:not(.hidden)').length;
+      group.classList.toggle('hidden', visible === 0);
     }});
   }}
+  function apply(filter) {{
+    cases.forEach(function (el) {{
+      el.classList.toggle('hidden', !matches(el, filter));
+    }});
+    refreshToc();
+  }}
   buttons.forEach(function (button) {{
+    var filter = button.dataset.filter;
+    var count = cases.filter(function (el) {{ return matches(el, filter); }}).length;
+    var countEl = button.querySelector('.count');
+    if (countEl) countEl.textContent = '(' + count + ')';
     button.addEventListener('click', function () {{
       buttons.forEach(function (b) {{ b.classList.remove('active'); }});
       button.classList.add('active');
-      apply(button.dataset.filter);
+      apply(filter);
     }});
   }});
   function bindColumns(columns) {{
