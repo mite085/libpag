@@ -262,6 +262,43 @@ def diff_marks(columns_lines):
         marks.append(column)
     return marks
 
+DIFF_CONTEXT_LINES = 3
+
+
+def build_line_items(lines, marks, context=DIFF_CONTEXT_LINES):
+    """Returns render items: ('line', index, mark) or ('gap', start, skipped_count).
+
+    Lines without a mark are kept as normal lines; those within `context` lines of a marked
+    line get class "ctx", the rest get class "same" and are hidden in diff-only mode. Gap
+    markers are only visible in diff-only mode, where the run of hidden "same" lines would
+    otherwise leave no indication that content was skipped.
+    """
+    count = len(lines)
+    if count == 0:
+        return []
+    keep = [False] * count
+    for index, mark in enumerate(marks):
+        if mark:
+            keep[index] = True
+            for near in range(max(0, index - context), min(count, index + context + 1)):
+                keep[near] = True
+    items = []
+    index = 0
+    while index < count:
+        if keep[index]:
+            mark = marks[index]
+            items.append(("line", index, mark if mark else "ctx"))
+            index += 1
+            continue
+        start = index
+        while index < count and not keep[index]:
+            index += 1
+        items.append(("gap", start, index - start))
+        for line_index in range(start, index):
+            items.append(("line", line_index, "same"))
+    return items
+
+
 def stats_text(generation, raw, raw_lines):
     html_metrics = generation.get("html") or {}
     size_bytes = len(raw.encode("utf-8")) if raw is not None else 0
@@ -318,7 +355,9 @@ def build_case_html(report, out_dir: Path) -> str:
     parts.append(
         f'<div class="col-controls" data-seed="{esc(seed)}">'
         f'<span class="muted">列：</span>{"".join(toggles)}'
-        f'<span class="muted">（点击折叠/展开列）</span></div>'
+        f'<span class="muted">（点击折叠/展开列）</span>'
+        f'<button class="diff-toggle" title="隐藏完全一致的行，仅显示差异行及上下文">'
+        f'仅看差异</button></div>'
     )
     parts.append("</div>")
     parts.append(f'<div class="columns" data-seed="{esc(seed)}">')
@@ -336,14 +375,26 @@ def build_case_html(report, out_dir: Path) -> str:
             f'<div class="code-scroll"><pre class="raw">'
         )
         if raw is None:
-            parts.append('<div class="line ctx">（缺少 H%d.html）</div>' % round_index)
+            parts.append(
+                '<div class="line ctx"><span class="ln"></span>'
+                '<span class="lt">（缺少 H%d.html）</span></div>' % round_index
+            )
         else:
-            for k, line in enumerate(lines):
-                mark = marks[index][k]
-                cls = f"line {mark}" if mark else "line"
-                parts.append(f'<div class="{cls}">{esc(line)}</div>')
+            for item in build_line_items(lines, marks[index]):
+                if item[0] == "gap":
+                    parts.append(
+                        f'<div class="line gap"><span class="ln"></span>'
+                        f'<span class="lt">⋯ 省略 {item[2]} 行 ⋯</span></div>'
+                    )
+                    continue
+                _, k, kind = item
+                cls = "line" if kind is None else f"line {kind}"
+                parts.append(
+                    f'<div class="{cls}"><span class="ln">{k + 1}</span>'
+                    f'<span class="lt">{esc(lines[k])}</span></div>'
+                )
             if raw.endswith("\n") is False and not lines:
-                parts.append('<div class="line"></div>')
+                parts.append('<div class="line"><span class="ln">1</span><span class="lt"></span></div>')
         parts.append("</pre></div></div>")
     parts.append("</div></section>")
     return "\n".join(parts)
@@ -489,6 +540,8 @@ def build_index_html(reports, meta, out_dir: Path) -> str:
   .col-controls .muted {{ font-size: 11px; color: #64748b; }}
   .col-toggle {{ font-size: 11px; padding: 1px 7px; border: 1px solid #cbd5e1; border-radius: 4px; background: #fff; cursor: pointer; }}
   .col-toggle.active {{ background: #1e293b; color: #fff; border-color: #1e293b; }}
+  .diff-toggle {{ font-size: 11px; padding: 1px 7px; border: 1px solid #cbd5e1; border-radius: 4px; background: #fff; cursor: pointer; margin-left: 6px; }}
+  .diff-toggle.active {{ background: #2563eb; color: #fff; border-color: #2563eb; }}
   .columns {{ display: flex; align-items: stretch; width: 100%; margin-top: 6px; border: 1px solid #e2e8f0; border-radius: 4px; overflow: hidden; background: #fff; }}
   .col {{ flex: 1 1 0; min-width: 0; height: 460px; display: flex; flex-direction: column; border-right: 1px solid #e2e8f0; overflow: hidden; }}
   .col:last-child {{ border-right: none; }}
@@ -499,10 +552,19 @@ def build_index_html(reports, meta, out_dir: Path) -> str:
   .col-stats {{ font-size: 11px; color: #64748b; margin-top: 1px; font-variant-numeric: tabular-nums; }}
   .code-scroll {{ flex: 1 1 auto; min-height: 0; overflow: auto; }}
   pre.raw {{ margin: 0; padding: 5px 0; font-family: ui-monospace, Menlo, monospace; font-size: 11px; line-height: 1.42; white-space: pre; color: #0f172a; width: max-content; min-width: 100%; }}
-  .line {{ display: block; padding: 0 6px; min-height: 1.42em; white-space: pre; }}
+  .line {{ display: block; padding: 0; min-height: 1.42em; white-space: pre; }}
+  .line .ln {{ display: inline-block; width: 42px; padding: 0 8px 0 0; text-align: right; color: #94a3b8; user-select: none; position: sticky; left: 0; background: #fff; border-right: 1px solid #e2e8f0; }}
+  .line .lt {{ padding: 0 6px 0 8px; white-space: pre; }}
   .line.add {{ background: #d1fae5; color: #065f46; }}
+  .line.add .ln {{ background: #d1fae5; color: #065f46; }}
   .line.del {{ background: #fee2e2; color: #991b1b; }}
+  .line.del .ln {{ background: #fee2e2; color: #991b1b; }}
   .line.chg {{ background: #fef3c7; color: #92400e; }}
+  .line.chg .ln {{ background: #fef3c7; color: #92400e; }}
+  .line.gap {{ display: none; background: #f8fafc; color: #94a3b8; }}
+  .line.gap .ln {{ background: #f8fafc; }}
+  .case.diff-only .line.same {{ display: none; }}
+  .case.diff-only .line.gap {{ display: block; }}
   .hidden {{ display: none !important; }}
   .empty {{ padding: 18px; color: #64748b; }}
 </style>
@@ -523,6 +585,7 @@ def build_index_html(reports, meta, out_dir: Path) -> str:
   <button data-filter="size-growth" title="H2 起最大 HTML 体积相对 H2 增长超过 3%">体积膨胀 &gt;3%<span class="count"></span></button>
   <button data-filter="static-red">静态差异明显<span class="count"></span></button>
   <button data-filter="anim-red">动画差异明显<span class="count"></span></button>
+  <button id="diff-toggle-all" title="切换所有用例的普通对比 / 仅看差异">全局仅看差异</button>
   <span class="legend"><span class="k del">红</span> 下一轮被移除/替换 <span class="k add">绿</span> 相对上一轮新增/替换 <span class="k chg">黄</span> 本轮新增且下一轮又被移除</span>
 </div>
 {cases_html}
@@ -603,6 +666,36 @@ def build_index_html(reports, meta, out_dir: Path) -> str:
         }});
         requestAnimationFrame(function () {{ syncing = false; }});
       }});
+    }});
+  }}
+  var globalDiffToggle = document.getElementById('diff-toggle-all');
+  function setCaseDiff(caseEl, on) {{
+    caseEl.classList.toggle('diff-only', on);
+    var toggle = caseEl.querySelector('.diff-toggle');
+    if (toggle) toggle.classList.toggle('active', on);
+  }}
+  function syncGlobalDiffToggle() {{
+    if (!globalDiffToggle) return;
+    var allOn = cases.length > 0 && cases.every(function (el) {{
+      return el.classList.contains('diff-only');
+    }});
+    globalDiffToggle.classList.toggle('active', allOn);
+  }}
+  document.querySelectorAll('.diff-toggle').forEach(function (toggle) {{
+    toggle.addEventListener('click', function () {{
+      var caseEl = toggle.closest('section.case');
+      if (!caseEl) return;
+      setCaseDiff(caseEl, !caseEl.classList.contains('diff-only'));
+      syncGlobalDiffToggle();
+    }});
+  }});
+  if (globalDiffToggle) {{
+    globalDiffToggle.addEventListener('click', function () {{
+      var allOn = cases.length > 0 && cases.every(function (el) {{
+        return el.classList.contains('diff-only');
+      }});
+      cases.forEach(function (el) {{ setCaseDiff(el, !allOn); }});
+      syncGlobalDiffToggle();
     }});
   }}
   document.querySelectorAll('.columns').forEach(bindColumns);
