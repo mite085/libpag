@@ -35,6 +35,10 @@ struct ElementEdits {
   std::vector<std::string> idOrder = {};
   std::unordered_map<std::string, std::vector<std::string>> animDecls = {};
   std::unordered_map<std::string, bool> needsZeroOrigin = {};
+  // Explicit `transform-origin` value for elements whose animated transform keyframes stay
+  // un-pivoted while the layer anchor moves to the CSS pivot. Overrides the `0 0` written for the
+  // static transform.
+  std::unordered_map<std::string, std::string> transformOrigins = {};
   std::unordered_map<std::string, bool> liftsSvgClip = {};
   // Elements whose text stroke width is animated, and which of the two semantics drives it: a real
   // Stroke, or the faux-bold emulation that strokes the glyph with the current colour. Their

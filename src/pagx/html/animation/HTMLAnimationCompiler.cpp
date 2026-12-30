@@ -44,6 +44,7 @@
 #include "pagx/html/animation/HTMLAnimationRepeaterCss.h"
 #include "pagx/html/animation/HTMLAnimationScalarTracks.h"
 #include "pagx/html/animation/HTMLAnimationTiming.h"
+#include "pagx/html/animation/HTMLAnimationTransformCss.h"
 #include "pagx/nodes/Animation.h"
 #include "pagx/nodes/AnimationObject.h"
 #include "pagx/nodes/AnimationTimeline.h"
@@ -652,12 +653,23 @@ BundlePlan PrepareBundleChannels(CompileContext& c, const MountGroup& group,
 // Two things can expand SVG paint beyond its static viewBox: a wider stroke, and a geometry rewrite
 // the emitter reported (`d`, size or position). Other paint channels (color, opacity, dash offset) do
 // not change the viewport-sized extent.
-void ApplyBundleEdits(CompileContext& c, const BundleChannelSet& chSet,
-                      const std::vector<BundleElement>& elements, bool needsZeroOrigin,
-                      bool movesExtent) {
+void ApplyBundleEdits(CompileContext& c, const DomTargetBundle& bundle,
+                      const BundleChannelSet& chSet, const std::vector<BundleElement>& elements,
+                      bool needsZeroOrigin, bool movesExtent) {
   if (needsZeroOrigin) {
     for (const auto& element : elements) {
       c.edits.needsZeroOrigin[element.id] = true;
+    }
+  }
+  const Layer* hostLayer =
+      bundle.primaryHost != nullptr && bundle.primaryHost->nodeType() == NodeType::Layer
+          ? static_cast<const Layer*>(bundle.primaryHost)
+          : nullptr;
+  if (MatrixChannelUsesTransformOrigin(chSet, hostLayer)) {
+    const std::string origin = CssFloatToString(hostLayer->anchor.x) + "px " +
+                               CssFloatToString(hostLayer->anchor.y) + "px";
+    for (const auto& element : elements) {
+      c.edits.transformOrigins[element.id] = origin;
     }
   }
   if (chSet.strokeWidthCh != nullptr || movesExtent) {
@@ -702,7 +714,7 @@ void CompileBundle(CompileContext& c, const MountGroup& group, const DomTargetBu
                             plans.size() == 1, out, needsZeroOrigin, movesExtent);
     }
   }
-  ApplyBundleEdits(c, chSet, elements, needsZeroOrigin, movesExtent);
+  ApplyBundleEdits(c, bundle, chSet, elements, needsZeroOrigin, movesExtent);
 }
 
 // The Text one bundle belongs to: the composed glyph's owner, the Text a plain bundle styles, or

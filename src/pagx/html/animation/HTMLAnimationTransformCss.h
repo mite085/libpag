@@ -35,6 +35,11 @@ struct DomTargetBundle;
 // (-180, 180], so consecutive stops have to accumulate: the direction of each step is taken from the
 // raw pair, exactly like MixDecomposed wraps its rotDiff, and only then added to the running total.
 // Comparing the total against the raw angle instead flips an exact half turn.
+// True when a 2D matrix channel is the layer's whole transform and carries a static non-zero layer
+// anchor. The anchor then travels as the tag's `transform-origin` and the keyframes keep the raw
+// un-pivoted matrix, which is the form the importer restores into `Layer.anchor`.
+bool MatrixChannelUsesTransformOrigin(const BundleChannelSet& chSet, const Layer* hostLayer);
+
 struct MatrixAngleState {
   bool hasPrevious = false;
   float previousRawDegrees = 0.0f;

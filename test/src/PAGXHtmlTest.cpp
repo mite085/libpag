@@ -6776,7 +6776,9 @@ CLI_TEST(PAGXHtmlTest, AnimationMatrixChannelKeepsItsAnimatedAnchor) {
 }
 
 // The layer anchor is a conjugation of the interpolated matrix, so it has to stay outside the
-// body: baking it into the endpoint translations drags a rotation's centre along a chord.
+// body: baking it into the endpoint translations drags a rotation's centre along a chord. A static
+// anchor rides on `transform-origin`, which reimport restores as `Layer.anchor`, while the stops
+// keep the raw un-pivoted matrix.
 CLI_TEST(PAGXHtmlTest, AnimationMatrixAnchorStaysOutsideTheInterpolation) {
   pagx::HTMLExportOptions options;
   options.extractStyleSheet = false;
@@ -6784,12 +6786,15 @@ CLI_TEST(PAGXHtmlTest, AnimationMatrixAnchorStaysOutsideTheInterpolation) {
                                                    "04i_matrix_rotation_with_anchor.pagx"),
                              options);
   ASSERT_FALSE(html.empty());
+  auto tag = FindTagContaining(html, "id=\"anchorSpin\"");
+  ASSERT_FALSE(tag.empty()) << html;
+  EXPECT_NE(tag.find("transform-origin:100px 100px"), std::string::npos) << tag;
   auto last = KeyframeStopOf(html, "id=\"anchorSpin\"", "100%");
   ASSERT_FALSE(last.empty()) << html;
-  // Anchor (100, 100) around a quarter turn about the origin: the chain keeps the anchor explicit.
+  // Anchor (100, 100) around a quarter turn about the origin: the body stays un-pivoted.
   EXPECT_NE(last.find("rotate(90deg)"), std::string::npos) << last;
-  EXPECT_NE(last.find("translate(100px, 100px)"), std::string::npos) << last;
-  EXPECT_NE(last.find("translate(-100px, -100px)"), std::string::npos) << last;
+  EXPECT_EQ(last.find("translate(100px"), std::string::npos) << last;
+  EXPECT_EQ(last.find("translate(-100px"), std::string::npos) << last;
 }
 
 // An exact half turn keeps the sign the raw pair gives it: the direction comes from the raw angles,
@@ -7508,6 +7513,7 @@ CLI_TEST(PAGXHtmlTest, OutOfRangeBezierKeepsTheLegalSegmentEasing) {
 
 // A 2D matrix channel is the layer's whole transform and its anchor conjugates the affine part, so
 // the frame's translation is not the authored one: a layer anchored at its centre grows in place.
+// The static anchor travels as `transform-origin`, so reimport restores `Layer.anchor`.
 CLI_TEST(PAGXHtmlTest, AnimationMatrixChannelMathsTheAnchor) {
   pagx::HTMLExportOptions options;
   options.extractStyleSheet = false;
@@ -7515,15 +7521,17 @@ CLI_TEST(PAGXHtmlTest, AnimationMatrixChannelMathsTheAnchor) {
       ProjectPath::Absolute("resources/pagx_to_html/animations/layer/04c_matrix_with_anchor.pagx"),
       options);
   ASSERT_FALSE(html.empty());
-  // Scale 2 about (40, 40). The anchor stays an explicit conjugation around the body, so the stop
-  // reads translate(120 + 40) ... scale(2, 2) ... translate(-40), which composes to tx = 80, ty = 20.
+  auto tag = FindTagContaining(html, "id=\"anchoredMatrix\"");
+  ASSERT_FALSE(tag.empty()) << html;
+  EXPECT_NE(tag.find("transform-origin:40px 40px"), std::string::npos) << tag;
+  // Scale 2 about (40, 40), with the origin conjugation left to CSS: the stop keeps the raw scale
+  // and translation, and the anchor does not appear as translate pairs.
   auto last = KeyframeStopOf(html, "id=\"anchoredMatrix\"", "100%");
   ASSERT_FALSE(last.empty()) << html;
-  EXPECT_NE(last.find("translate(160px, 100px)"), std::string::npos) << last;
-  EXPECT_NE(last.find("translate(-40px, -40px)"), std::string::npos) << last;
   EXPECT_NE(last.find("scale(2, 2)"), std::string::npos) << last;
-  // The authored translation alone would mean the anchor was dropped.
-  EXPECT_EQ(last.find("translate(120px, 60px)"), std::string::npos) << last;
+  EXPECT_NE(last.find("translate(120px, 60px)"), std::string::npos) << last;
+  EXPECT_EQ(last.find("translate(160px"), std::string::npos) << last;
+  EXPECT_EQ(last.find("translate(-40px"), std::string::npos) << last;
 }
 
 // CSS rejects a cubic-bezier whose x handle leaves [0, 1] and drops the whole declaration with it,

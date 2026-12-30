@@ -385,9 +385,10 @@ void EmitMatrixTransform2DCss(const BundleChannelSet& chSet, const Layer* hostLa
     auto matrix = EvalMatrixChannel(chSet, chSet.matrixCh, t, staticMatrix);
     // The anchor is a conjugation of its own and stays outside the interpolated body: the runtime
     // interpolates the matrix first and applies the anchor to the result, so baking it into the
-    // endpoint translations would drag a rotation's centre along a chord.
+    // endpoint translations would drag a rotation's centre along a chord. A static layer anchor
+    // rides on the tag's `transform-origin` instead, which reimport restores as `Layer.anchor`.
     Point anchor = {};
-    if (hostLayer != nullptr) {
+    if (hostLayer != nullptr && !MatrixChannelUsesTransformOrigin(chSet, hostLayer)) {
       anchor.x = EvalFloatChannel(chSet, chSet.anchorXCh, t, hostLayer->anchor.x);
       anchor.y = EvalFloatChannel(chSet, chSet.anchorYCh, t, hostLayer->anchor.y);
     }
@@ -447,6 +448,29 @@ void EmitTransform2DCssAtFrame(const DomTargetBundle& bundle, const BundleChanne
 }
 
 }  // namespace
+
+bool MatrixChannelUsesTransformOrigin(const BundleChannelSet& chSet, const Layer* hostLayer) {
+  if (hostLayer == nullptr || chSet.matrixCh == nullptr) {
+    return false;
+  }
+  if (chSet.anchorXCh != nullptr || chSet.anchorYCh != nullptr || chSet.anchorZCh != nullptr) {
+    return false;
+  }
+  if (!hostLayer->matrix3D.isIdentity() || !FloatNearlyZero(hostLayer->anchorZ)) {
+    return false;
+  }
+  if (chSet.layerRotXCh != nullptr || chSet.layerRotYCh != nullptr || chSet.layerZCh != nullptr ||
+      chSet.layerPerspectiveCh != nullptr || chSet.layerMatrix3DCh != nullptr) {
+    return false;
+  }
+  if (chSet.rotCh != nullptr || chSet.scaleXCh != nullptr || chSet.scaleYCh != nullptr ||
+      chSet.posXCh != nullptr || chSet.posYCh != nullptr || chSet.skewCh != nullptr ||
+      chSet.skewAxisCh != nullptr || chSet.layerSkewXCh != nullptr ||
+      chSet.layerSkewYCh != nullptr) {
+    return false;
+  }
+  return !FloatNearlyZero(hostLayer->anchor.x) || !FloatNearlyZero(hostLayer->anchor.y);
+}
 
 // The slot an animated translation is measured from: the layer's resolved position, or the authored
 // x/y when the layer owns a layout slot (with layout constraints left/top is the slot while the

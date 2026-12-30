@@ -62,7 +62,8 @@ bool BindTextStrokeWidthVars(std::string& style) {
 // its closing '>', so the new attribute goes at the end, or before the '/' of a self-closing tag.
 std::string BuildWovenTag(const std::string& tagStr, const std::string& animDecl,
                           const std::string& baseDecl, bool needsZeroTransformOrigin,
-                          bool consumesTextStrokeWidthVar, bool fauxBoldStrokeWidth) {
+                          const std::string& transformOrigin, bool consumesTextStrokeWidthVar,
+                          bool fauxBoldStrokeWidth) {
   std::string woven = tagStr;
   size_t stylePos = woven.find(" style=\"");
   if (stylePos != std::string::npos) {
@@ -70,6 +71,23 @@ std::string BuildWovenTag(const std::string& tagStr, const std::string& animDecl
     size_t valEnd = woven.find('"', valStart);
     if (valEnd != std::string::npos) {
       std::string styleVal = woven.substr(valStart, valEnd - valStart);
+      if (!transformOrigin.empty()) {
+        const std::string prop = "transform-origin:";
+        size_t originPos = styleVal.find(prop);
+        if (originPos != std::string::npos) {
+          size_t valueStart = originPos + prop.length();
+          size_t valueEnd = styleVal.find(';', valueStart);
+          if (valueEnd == std::string::npos) {
+            valueEnd = styleVal.size();
+          }
+          styleVal.replace(valueStart, valueEnd - valueStart, transformOrigin);
+        } else {
+          if (!styleVal.empty() && styleVal.back() != ';') {
+            styleVal += ';';
+          }
+          styleVal += prop + transformOrigin;
+        }
+      }
       if (needsZeroTransformOrigin && styleVal.find("transform-origin:") == std::string::npos) {
         if (!styleVal.empty() && styleVal.back() != ';') {
           styleVal += ';';
@@ -105,7 +123,9 @@ std::string BuildWovenTag(const std::string& tagStr, const std::string& animDecl
     }
   }
   std::string newStyle = " style=\"";
-  if (needsZeroTransformOrigin) {
+  if (!transformOrigin.empty()) {
+    newStyle += "transform-origin:" + transformOrigin + ";";
+  } else if (needsZeroTransformOrigin) {
     newStyle += "transform-origin:0 0;";
   }
   if (!baseDecl.empty()) {
@@ -210,6 +230,9 @@ void BuildTagEdits(const std::string& bodyHtml,
     }
     auto zeroIt = edits.needsZeroOrigin.find(elementId);
     bool needsZeroOrigin = zeroIt != edits.needsZeroOrigin.end() && zeroIt->second;
+    auto originIt = edits.transformOrigins.find(elementId);
+    const std::string transformOrigin =
+        originIt != edits.transformOrigins.end() ? originIt->second : std::string();
     auto liftIt = edits.liftsSvgClip.find(elementId);
     bool liftsSvgClip = liftIt != edits.liftsSvgClip.end() && liftIt->second;
     size_t tagStart = rangeIt->second.first;
@@ -219,10 +242,11 @@ void BuildTagEdits(const std::string& bodyHtml,
     auto strokeVarIt = edits.textStrokeWidthVars.find(elementId);
     unsigned strokeDrivers =
         strokeVarIt != edits.textStrokeWidthVars.end() ? strokeVarIt->second : 0u;
-    textEdits.push_back({tagStart, tagEnd,
-                         BuildWovenTag(bodyHtml.substr(tagStart, tagEnd - tagStart), combined,
-                                       baseDecl, needsZeroOrigin, strokeDrivers != 0,
-                                       (strokeDrivers & ElementEdits::FauxBoldWidth) != 0)});
+    textEdits.push_back(
+        {tagStart, tagEnd,
+         BuildWovenTag(bodyHtml.substr(tagStart, tagEnd - tagStart), combined, baseDecl,
+                       needsZeroOrigin, transformOrigin, strokeDrivers != 0,
+                       (strokeDrivers & ElementEdits::FauxBoldWidth) != 0)});
     if (liftsSvgClip) {
       AppendSvgLiftEdits(bodyHtml, tagStart, liftedSvgStarts, textEdits);
     }

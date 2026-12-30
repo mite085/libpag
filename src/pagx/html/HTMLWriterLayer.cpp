@@ -76,13 +76,16 @@ static Point LayerPositionForCSS(const Layer* layer, bool matrixDriven) {
 // static base transform from that same translation keeps the first and later exports identical.
 static std::string LayerStaticTransformCSS(const Layer* layer, const HTMLWriterContext* ctx) {
   auto it = ctx->animation.fullTransformDrivenBase.find(layer);
-  if (it == ctx->animation.fullTransformDrivenBase.end()) {
-    return LayerTransformCSS(layer);
+  if (it != ctx->animation.fullTransformDrivenBase.end()) {
+    if (FloatNearlyZero(it->second.x) && FloatNearlyZero(it->second.y)) {
+      return {};
+    }
+    return MatrixTransformToCSS(Matrix::Translate(it->second.x, it->second.y));
   }
-  if (FloatNearlyZero(it->second.x) && FloatNearlyZero(it->second.y)) {
+  if (ctx->animation.matrixDrivenLayers.count(layer) > 0) {
     return {};
   }
-  return MatrixTransformToCSS(Matrix::Translate(it->second.x, it->second.y));
+  return LayerTransformCSS(layer);
 }
 
 static void AppendBoxShadow(std::string* boxShadowValue, const DropShadowStyle* shadow) {
