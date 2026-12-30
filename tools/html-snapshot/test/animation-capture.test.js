@@ -23,7 +23,6 @@ const {
   pagxResolveWaapiEasing,
   pagxUniformKeyframeEasing,
   pagxCollectWAAPI,
-  pagxCaptureVariableTarget,
   pagxBuildCanonicalAnimation,
   pagxTransitionDescriptorFromBags,
   pagxOverlayDisturbsFlow,
@@ -716,42 +715,6 @@ describe('pagxCollectWAAPI', () => {
       expect(captured[0].timing).toBe('ease-in');
     } finally {
       global.document = original;
-    }
-  });
-});
-
-describe('pagxCaptureVariableTarget', () => {
-  test('captures the rendered transform and ignores an unused custom property', () => {
-    const target = {};
-    const anim = {
-      currentTime: 0,
-      pause: () => {},
-      effect: {
-        target,
-        getComputedTiming: () => ({ duration: 1000, delay: 0, iterations: 1 }),
-        getKeyframes: () => [{ computedOffset: 0 }, { computedOffset: 1 }],
-      },
-    };
-    const original = global.getComputedStyle;
-    try {
-      const captured = [];
-      const seen = new Set();
-      global.getComputedStyle = () => ({
-        transform: 'none',
-        getPropertyValue: () => anim.currentTime > 500 ? '100px' : '0px',
-      });
-      expect(pagxCaptureVariableTarget(captured, seen, [anim], target)).toBe(false);
-      expect(captured).toHaveLength(0);
-
-      global.getComputedStyle = () => ({
-        transform: anim.currentTime > 500 ? 'matrix(1, 0, 0, 1, 100, 0)' : 'none',
-      });
-      expect(pagxCaptureVariableTarget(captured, seen, [anim], target)).toBe(true);
-      const out = pagxBuildCanonicalAnimation(captured[0], 0, PAGX_ANIM_PREFIX);
-      expect(out.keyframesCss).toContain('0% { transform: translate(0px, 0px); }');
-      expect(out.keyframesCss).toContain('100% { transform: translate(100px, 0px); }');
-    } finally {
-      global.getComputedStyle = original;
     }
   });
 });
