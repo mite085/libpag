@@ -7577,10 +7577,11 @@ CLI_TEST(PAGXHtmlTest, AnimationCoalescedOutsideStrokeKeepsItsPaddedClip) {
                                                    "38_coalesced_draws_with_outside_stroke.pagx"),
                              options);
   ASSERT_FALSE(html.empty());
-  // One content viewport for both draws (the hidden <defs> holder is not a draw).
-  EXPECT_EQ(CountOccurrences(html, "<svg"), 2u) << html;
-  // The stroke is 12 wide and outside-aligned, so the clip's outer rect is the bbox grown by 24.
-  EXPECT_NE(html.find("M21,21H289V179H21Z"), std::string::npos) << html;
+  // One content viewport for both draws.
+  EXPECT_EQ(CountOccurrences(html, "<svg"), 1u) << html;
+  // The stroke is 12 wide and outside-aligned, so the clip's outer rect is the path bbox grown by
+  // 24; the polystar is a hexagon whose real bounds are tighter than its outer radius square.
+  EXPECT_NE(html.find("M21,28.3686H289V171.6314H21Z"), std::string::npos) << html;
   EXPECT_NE(html.find(R"(clip-rule="evenodd")"), std::string::npos) << html;
 }
 
@@ -7619,8 +7620,8 @@ CLI_TEST(PAGXHtmlTest, AnimationCoalescedDrawsFadeOneByOne) {
   options.extractStyleSheet = false;
   auto html = LoadXMLAndConvert(xml, options);
   ASSERT_FALSE(html.empty());
-  // One hidden defs holder plus the viewport both draws share.
-  ASSERT_EQ(CountOccurrences(html, "<svg"), static_cast<size_t>(2)) << html;
+  // The viewport both draws share; paths are emitted inline, so there is no hidden defs holder.
+  ASSERT_EQ(CountOccurrences(html, "<svg"), static_cast<size_t>(1)) << html;
   // Each draw carries the fade itself, so the overlap keeps the opacity its second paint adds.
   EXPECT_EQ(CountOccurrences(html, "<g style=\"opacity:calc(var(--pagx-fade1, 1) * 1)\">"),
             static_cast<size_t>(2))

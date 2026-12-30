@@ -206,6 +206,14 @@ void PrepareLayerTarget(TargetResolver& resolver, Node* targetNode, const Animat
         // layer's x/y as well; see LayerPositionForCSS.
         resolver.ctx.animation.matrixDrivenLayers.insert(layer);
       }
+      if (role == TargetChannelRole::LayerMatrix3D &&
+          ch->valueType() == ChannelValueType::Matrix3D) {
+        const auto& keys = static_cast<const TypedChannel<Matrix3D>*>(ch)->keyframes;
+        if (!keys.empty()) {
+          resolver.ctx.animation.fullTransformDrivenBase[layer] = {keys.front().value.values[12],
+                                                                   keys.front().value.values[13]};
+        }
+      }
       if (role == TargetChannelRole::LayerVisibility && ch->valueType() == ChannelValueType::Bool) {
         resolver.ctx.animation.visibleLayers.insert(layer);
       }

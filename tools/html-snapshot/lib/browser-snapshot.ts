@@ -4814,29 +4814,28 @@ function applyLayerName(el, html, opts, precomputed) {
   // Still strip any anchor marker so it never leaks into the re-entry's output.
   if (opts && opts._strippedTransform) return stripNameAnchor(html);
   const name = el.getAttribute('name');
-  // A renderer may have stamped the anchor marker on the child-bearing wrapper (it is emitted
-  // unconditionally in the fragment path). When there is no name to forward, strip it so the
-  // marker never leaks into the snapshot output.
-  if (!name) return stripNameAnchor(html);
+  const id = el.getAttribute('id');
+  if (!name && !id) return stripNameAnchor(html);
   const computed = precomputed || getComputedStyle(el);
   if (computed.display === 'contents') return stripNameAnchor(html);
+  const attrs = (id ? ` id="${escapeHtml(id)}"` : '') +
+                (name ? ` name="${escapeHtml(name)}"` : '');
   // Wrapped inline box: the child-bearing wrapper is not the first tag, so its renderer marked
-  // it with NAME_ANCHOR_ATTR. Replace the marker with the name attribute so `layer->name` lands
-  // on the box that actually carries the element's children rather than a leading line fragment.
+  // it with NAME_ANCHOR_ATTR. Replace the marker with the identity attributes so they land on
+  // the box that actually carries the element's children rather than a leading line fragment.
   const anchor = ` ${NAME_ANCHOR_ATTR}`;
   const anchorAt = html.indexOf(anchor);
   if (anchorAt !== -1) {
-    return html.slice(0, anchorAt) + ` name="${escapeHtml(name)}"` +
-           html.slice(anchorAt + anchor.length);
+    return html.slice(0, anchorAt) + attrs + html.slice(anchorAt + anchor.length);
   }
-  // Insert the attribute immediately after the opening tag's NAME, never scanning the
+  // Insert the attributes immediately after the opening tag's NAME, never scanning the
   // attribute list: an outer box `style` can legitimately contain a raw '>' (e.g. an
   // inline-SVG `data:` URI in `background-image`), which an attribute-aware splice would
-  // mistake for the end of the tag and corrupt. No renderer emits `name`, and the
+  // mistake for the end of the tag and corrupt. No renderer emits `name`/`id`, and the
   // stripped-transform re-entry is guarded above, so a single element box is never named twice.
   const match = html.match(/^<([a-zA-Z][\w-]*)/);
   if (!match) return html;
-  return `<${match[1]} name="${escapeHtml(name)}"` + html.slice(match[0].length);
+  return `<${match[1]}${attrs}` + html.slice(match[0].length);
 }
 
 // Thin dispatcher wrapper: delegates to `renderElementBox` for the actual markup, then folds

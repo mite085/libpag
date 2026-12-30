@@ -126,12 +126,21 @@ bool HTMLWriter::ComputeGeosBoundingBox(const std::vector<GeoInfo>& geos, float 
         }
         case NodeType::Polystar: {
           auto ps = static_cast<const Polystar*>(g.element);
-          auto ppos = ps->renderPosition();
-          float r = std::max(ps->renderOuterRadius(), ps->renderInnerRadius());
-          gx = ppos.x - r;
-          gy = ppos.y - r;
-          gw = r * 2;
-          gh = r * 2;
+          PathData pathData = PathDataFromSVGString(BuildPolystarPath(ps));
+          if (pathData.isEmpty()) {
+            auto ppos = ps->renderPosition();
+            float r = std::max(ps->renderOuterRadius(), ps->renderInnerRadius());
+            gx = ppos.x - r;
+            gy = ppos.y - r;
+            gw = r * 2;
+            gh = r * 2;
+          } else {
+            Rect bounds = pathData.getBounds();
+            gx = bounds.x;
+            gy = bounds.y;
+            gw = bounds.width;
+            gh = bounds.height;
+          }
           break;
         }
         default:
@@ -1365,20 +1374,6 @@ std::string GetPathSVGString(const Path* path) {
 // HTMLWriter – SVG fill/stroke helpers
 //==============================================================================
 
-std::string HTMLWriter::getOrCreatePathDef(const std::string& d) {
-  auto it = _ctx->pathDefIds.find(d);
-  if (it != _ctx->pathDefIds.end()) {
-    return it->second;
-  }
-  std::string id = _ctx->nextId("p");
-  _defs->openTag("path");
-  _defs->addAttr("id", id);
-  _defs->addAttr("d", d);
-  _defs->closeTagSelfClosing();
-  _ctx->pathDefIds[d] = id;
-  return id;
-}
-
 void HTMLWriter::applySVGFill(HTMLBuilder& out, const Fill* fill, float bboxX, float bboxY,
                               float bboxW, float bboxH, bool emitFillRule) {
   if (!fill) {
@@ -2375,17 +2370,11 @@ void HTMLWriter::emitSVGContent(HTMLBuilder& out, const std::vector<GeoInfo>& ge
         auto p = static_cast<const Path*>(g.element);
         std::string d = GetPathSVGString(p);
         if (!d.empty()) {
-          if (!trim && g.modifiedPathData.empty() && geoAnimId.empty()) {
-            auto defId = getOrCreatePathDef(d);
-            out.openTag("use");
-            out.addAttr("href", "#" + defId);
-          } else {
-            out.openTag("path");
-            if (!geoAnimId.empty()) {
-              out.addAttr("id", geoAnimId);
-            }
-            out.addAttr("d", d);
+          out.openTag("path");
+          if (!geoAnimId.empty()) {
+            out.addAttr("id", geoAnimId);
           }
+          out.addAttr("d", d);
           applySVGFill(out, trim ? nullptr : fill, x0, y0, sw, sh);
           if (isContinuousTrim) {
             applySVGStroke(out, stroke, computeGeoPathLength(g));
@@ -2402,17 +2391,12 @@ void HTMLWriter::emitSVGContent(HTMLBuilder& out, const std::vector<GeoInfo>& ge
         auto ps = static_cast<const Polystar*>(g.element);
         std::string d = BuildPolystarPath(ps);
         if (!d.empty()) {
-          if (!trim && g.modifiedPathData.empty() && geoAnimId.empty()) {
-            auto defId = getOrCreatePathDef(d);
-            out.openTag("use");
-            out.addAttr("href", "#" + defId);
-          } else {
-            out.openTag("path");
-            if (!geoAnimId.empty()) {
-              out.addAttr("id", geoAnimId);
-            }
-            out.addAttr("d", d);
+          d = PathDataToSVGString(PathDataFromSVGString(d));
+          out.openTag("path");
+          if (!geoAnimId.empty()) {
+            out.addAttr("id", geoAnimId);
           }
+          out.addAttr("d", d);
           applySVGFill(out, trim ? nullptr : fill, x0, y0, sw, sh);
           if (isContinuousTrim) {
             applySVGStroke(out, stroke, computeGeoPathLength(g));

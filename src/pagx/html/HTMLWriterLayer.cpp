@@ -71,6 +71,20 @@ static Point LayerPositionForCSS(const Layer* layer, bool matrixDriven) {
           std::isnan(layoutPosition.y) ? 0 : layoutPosition.y};
 }
 
+// A `matrix` / `matrix3D` channel owns the complete layer transform, and reimport rebuilds the
+// layer's x / y from its first keyframe while dropping the authored static pose. Exporting the
+// static base transform from that same translation keeps the first and later exports identical.
+static std::string LayerStaticTransformCSS(const Layer* layer, const HTMLWriterContext* ctx) {
+  auto it = ctx->animation.fullTransformDrivenBase.find(layer);
+  if (it == ctx->animation.fullTransformDrivenBase.end()) {
+    return LayerTransformCSS(layer);
+  }
+  if (FloatNearlyZero(it->second.x) && FloatNearlyZero(it->second.y)) {
+    return {};
+  }
+  return MatrixTransformToCSS(Matrix::Translate(it->second.x, it->second.y));
+}
+
 static void AppendBoxShadow(std::string* boxShadowValue, const DropShadowStyle* shadow) {
   if (!boxShadowValue->empty()) {
     *boxShadowValue += ", ";
@@ -2674,7 +2688,7 @@ HTMLWriter::LayerLayoutStyle HTMLWriter::buildLayerLayoutStyle(
       }
       style += "position:relative";
     }
-    std::string flexTransform = LayerTransformCSS(layer);
+    std::string flexTransform = LayerStaticTransformCSS(layer, _ctx);
     if (!flexTransform.empty()) {
       if (!style.empty()) {
         style += ';';
@@ -2692,7 +2706,7 @@ HTMLWriter::LayerLayoutStyle HTMLWriter::buildLayerLayoutStyle(
       _ctx->childLayerOffsetX = 0;
       _ctx->childLayerOffsetY = 0;
     }
-    std::string transform = LayerTransformCSS(layer);
+    std::string transform = LayerStaticTransformCSS(layer, _ctx);
     bool positionSet = false;
     const Repeater* repeater = nullptr;
     for (auto* element : layer->contents) {

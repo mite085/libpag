@@ -411,7 +411,6 @@ class HTMLWriterContext {
 
   // Cache: path d-string → assigned ID in global <defs>. Used to deduplicate repeated SVG paths
   // (e.g. from Repeater nodes) by emitting <path id="p0" d="..."/> once and referencing via <use>.
-  std::unordered_map<std::string, std::string> pathDefIds = {};
 
   // Cache: filter signature → assigned ID in global <defs>. Used to deduplicate repeated
   // <filter> definitions (e.g. multiple layers with identical DropShadowStyle or LayerFilter
@@ -437,6 +436,10 @@ class HTMLWriterContext {
     // Layers whose translation comes from an animated `matrix` channel. The matrix already carries
     // the position, so the tag must not also emit left/top from the layer's x/y.
     std::unordered_set<const Layer*> matrixDrivenLayers = {};
+    // Layers whose complete transform is owned by an animated `matrix` or `matrix3D` channel, keyed
+    // to the first keyframe's translation. Reimport restores the layer's x / y from that keyframe
+    // and drops the authored static pose, so the static tag carries the same translation.
+    std::unordered_map<const Layer*, Point> fullTransformDrivenBase = {};
     // Layers whose alpha is animated while `groupOpacity` is false: the runtime splits that alpha
     // across the paint hosts, which the export does not do yet (R16). Recorded so the deviation
     // stays visible instead of being hidden by rewriting the authored flag.
@@ -1212,7 +1215,6 @@ class HTMLWriter {
   // defined, returns the existing ID. Otherwise, emits a bare <path id="id" d="d"/> (no
   // fill/stroke) into _defs and caches the mapping. The caller applies fill/stroke on the
   // <use> element that references this definition.
-  std::string getOrCreatePathDef(const std::string& d);
 
   // Filter dedup helpers. Signatures are built by each emission site (writeFilterDefs,
   // DropShadowStyle, InnerShadowStyle variants) from the filter parameters and a site-specific
