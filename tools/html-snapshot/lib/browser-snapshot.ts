@@ -3881,10 +3881,10 @@ function isInlineRunChild(el) {
   const tag = el.tagName.toLowerCase();
   // A hard line break is part of the inline text flow, not a box-level child. Letting it through
   // keeps multi-line rich text in one TextBox instead of splitting every run into absolute spans.
-  if (tag === 'br') return true;
-  if (!INLINE_RUN_TAGS.has(tag)) return false;
+  if (tag !== 'br' && !INLINE_RUN_TAGS.has(tag)) return false;
   const cs = getComputedStyle(el);
   if (!isVisible(cs, el)) return false;
+  if (tag === 'br') return true;
   // An inline run carrying its own `pagxAnim*` animation (e.g. a per-character
   // decode-typewriter where each `<span class="ch">` fades/decodes in on its own
   // opacity/color keyframes) must NOT be collapsed into a static text leaf: the
@@ -4079,7 +4079,7 @@ function emitInlineRunMarkup(el, parentComputed) {
     }
     if (c.nodeType !== Node.ELEMENT_NODE) continue;
     if (c.tagName === 'BR') {
-      out += '<br/>';
+      if (isVisible(getComputedStyle(c), c)) out += '<br/>';
       continue;
     }
     const cs = getComputedStyle(c);
@@ -4818,7 +4818,8 @@ function applyLayerName(el, html, opts, precomputed) {
   // Still strip any anchor marker so it never leaks into the re-entry's output.
   if (opts && opts._strippedTransform) return stripNameAnchor(html);
   const name = el.getAttribute('name');
-  const id = el.getAttribute('id');
+  // A frozen SVG retains the source id for SVG references. Do not also put it on a wrapper.
+  const id = el.namespaceURI === 'http://www.w3.org/2000/svg' ? null : el.getAttribute('id');
   if (!name && !id) return stripNameAnchor(html);
   const computed = precomputed || getComputedStyle(el);
   if (computed.display === 'contents') return stripNameAnchor(html);
