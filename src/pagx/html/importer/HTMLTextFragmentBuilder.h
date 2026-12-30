@@ -116,7 +116,8 @@ class HTMLTextFragmentBuilder {
 
   /** Converts a text-leaf element (`<p>`, `<h1..6>`, `<span>`, `<a>`) into a Layer subtree. */
   Layer* convertTextLeaf(const std::shared_ptr<DOMNode>& element, const HTMLBoxAttributes& box,
-                         const HTMLInheritedStyle& inherited);
+                         const HTMLInheritedStyle& inherited, bool fromWrapper = false,
+                         const std::shared_ptr<DOMNode>& fragmentRoot = nullptr);
 
   /** Converts a data-pagx-text container host (per-glyph / TextModifier / TextPath WOFF2
    *  export output) into a single semantic Text layer, restoring the original text and font
