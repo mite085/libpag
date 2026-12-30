@@ -1240,10 +1240,10 @@ PAGX_TEST(PAGXSpringHtmlRegressionTest, RepeaterSpringPeakCopiesCoverOvershoot) 
 
   auto html = ConvertSpringDocToHTML(doc);
   ASSERT_FALSE(html.empty());
-  const size_t copies = CountOccurrences(html, "id=\"anim");
+  const size_t copies = CountOccurrences(html, "id=\"copyCount_copy");
   EXPECT_GE(copies, static_cast<size_t>(expectedCopies)) << html;
   for (int index = 0; index < expectedCopies; ++index) {
-    auto marker = "id=\"anim" + std::to_string(index) + "\"";
+    auto marker = "id=\"copyCount_copy" + std::to_string(index) + "\"";
     EXPECT_FALSE(FindTagContaining(html, marker).empty()) << index;
   }
 }
@@ -1944,7 +1944,7 @@ PAGX_TEST(PAGXSpringHtmlRegressionTest, RepeaterSpringScaleSkipsRegisteredVariab
   ASSERT_FALSE(html.empty());
   EXPECT_EQ(html.find("@property --pagx_rep"), std::string::npos) << html;
   EXPECT_EQ(html.find("pow(var(--pagx_rep"), std::string::npos) << html;
-  auto rule = KeyframeRuleOfTag(html, "id=\"anim0\"");
+  auto rule = KeyframeRuleOfTag(html, "id=\"rep_copy0\"");
   ASSERT_FALSE(rule.empty()) << html;
   const auto stops = ParseKeyframeStops(rule);
   EXPECT_GT(stops.size(), 10u) << rule;
@@ -1994,15 +1994,11 @@ PAGX_TEST(PAGXSpringHtmlRegressionTest, RepeaterAnchorOnlySpringStillSamples) {
   auto values = pagx::RepeaterValuesFrom(repeater);
   values.anchorX = anchorAt30;
   auto expectedMatrix = pagx::BuildRepeaterCopyMatrixAtProg(repeater, 2.0f, values);
-  std::string expectedTransform = pagx::MatrixTransformToCSS(expectedMatrix);
-  for (size_t comma = 0; (comma = expectedTransform.find(",", comma)) != std::string::npos;
-       comma += 2) {
-    expectedTransform.replace(comma, 1, ", ");
-  }
+  const std::string expectedTransform = pagx::MatrixTransformToCSS(expectedMatrix);
 
   auto html = ConvertSpringDocToHTML(doc);
   ASSERT_FALSE(html.empty());
-  auto rule = KeyframeRuleOfTag(html, "id=\"anim0\"");
+  auto rule = KeyframeRuleOfTag(html, "id=\"rep_copy0\"");
   ASSERT_FALSE(rule.empty()) << html;
   const auto stops = ParseKeyframeStops(rule);
   EXPECT_GT(stops.size(), 10u) << rule;
