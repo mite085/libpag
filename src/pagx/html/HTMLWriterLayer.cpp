@@ -3292,6 +3292,108 @@ bool HTMLWriter::writeCollapsedInlineSvg(HTMLBuilder& out, const Layer* layer) {
   return true;
 }
 
+// A transparent anonymous Layer holding one full-box Rectangle/Ellipse plus a CSS-capable Stroke
+// paints the same as a single positioned shape div. Emit that div directly so a re-import does not
+// grow a wrapper layer per round trip.
+bool HTMLWriter::writeCollapsedShapeLayer(HTMLBuilder& out, const Layer* layer) {
+  if (!_ctx->fadeVars.empty() || _ctx->bakedTextureLayers.count(layer) > 0) {
+    return false;
+  }
+  if (!layer->visible || layer->alpha != 1.0f || layer->blendMode != BlendMode::Normal ||
+      !layer->groupOpacity || !layer->antiAlias || layer->preserve3D || layer->z != 0.0f ||
+      !layer->id.empty() || !layer->name.empty() || !layer->customData.empty() ||
+      !layer->vmContext.empty() || layer->mask != nullptr || layer->composition != nullptr ||
+      !layer->compositionFilePath.empty() || layer->externalDoc != nullptr ||
+      !layer->timelines.empty() || !layer->styles.empty() || !layer->filters.empty() ||
+      layer->layout != LayoutMode::None || !layer->padding.isZero() || layer->flex != 0.0f ||
+      layer->hasScrollRect || layer->clipToBounds || !layer->matrix.isIdentity() ||
+      !layer->matrix3D.isIdentity() || HasLayerTransformComponents(layer) ||
+      !FloatNearlyZero(layer->anchor.x) || !FloatNearlyZero(layer->anchor.y) ||
+      layer->includeInLayout || !layer->children.empty() || std::isnan(layer->width) ||
+      std::isnan(layer->height) || layer->width <= 0.0f || layer->height <= 0.0f ||
+      !std::isnan(layer->percentWidth) || !std::isnan(layer->percentHeight) ||
+      std::isnan(layer->left) || std::isnan(layer->top) || !std::isnan(layer->right) ||
+      !std::isnan(layer->bottom) || !std::isnan(layer->centerX) || !std::isnan(layer->centerY) ||
+      _ctx->animation.elementIds.count(layer) > 0 ||
+      _ctx->animation.visibleLayers.count(layer) > 0) {
+    return false;
+  }
+  if (layer->contents.size() < 2 || layer->contents.size() > 3) {
+    return false;
+  }
+  const Element* geometry = nullptr;
+  const Fill* fill = nullptr;
+  const Stroke* stroke = nullptr;
+  for (auto* element : layer->contents) {
+    if (element == nullptr) {
+      return false;
+    }
+    const auto type = element->nodeType();
+    if (type == NodeType::Rectangle || type == NodeType::Ellipse) {
+      if (geometry != nullptr) {
+        return false;
+      }
+      geometry = element;
+    } else if (type == NodeType::Fill) {
+      if (fill != nullptr) {
+        return false;
+      }
+      fill = static_cast<const Fill*>(element);
+    } else if (type == NodeType::Stroke) {
+      if (stroke != nullptr) {
+        return false;
+      }
+      stroke = static_cast<const Stroke*>(element);
+    } else {
+      return false;
+    }
+  }
+  if (geometry == nullptr || stroke == nullptr) {
+    return false;
+  }
+  const LayoutNode* layoutNode = nullptr;
+  if (geometry->nodeType() == NodeType::Rectangle) {
+    layoutNode = static_cast<const Rectangle*>(geometry);
+  } else {
+    layoutNode = static_cast<const Ellipse*>(geometry);
+  }
+  if (layoutNode == nullptr || std::isnan(layoutNode->percentWidth) ||
+      std::isnan(layoutNode->percentHeight) ||
+      std::fabs(layoutNode->percentWidth - 100.0f) > 0.01f ||
+      std::fabs(layoutNode->percentHeight - 100.0f) > 0.01f || !std::isnan(layoutNode->left) ||
+      !std::isnan(layoutNode->right) || !std::isnan(layoutNode->top) ||
+      !std::isnan(layoutNode->bottom) || !std::isnan(layoutNode->centerX) ||
+      !std::isnan(layoutNode->centerY)) {
+    return false;
+  }
+  const Point* geometryPosition = nullptr;
+  if (geometry->nodeType() == NodeType::Rectangle) {
+    geometryPosition = &static_cast<const Rectangle*>(geometry)->position;
+  } else {
+    geometryPosition = &static_cast<const Ellipse*>(geometry)->position;
+  }
+  if (!std::isnan(geometryPosition->x) || !std::isnan(geometryPosition->y)) {
+    return false;
+  }
+  if ((fill != nullptr && fill->placement != LayerPlacement::Background) ||
+      stroke->placement != LayerPlacement::Background) {
+    return false;
+  }
+  std::vector<GeoInfo> geos = {{geometry->nodeType(), geometry, "", nullptr}};
+  if (!canCSS(geos, fill, stroke, false, false)) {
+    return false;
+  }
+  const auto position = layer->renderPosition();
+  float savedX = _ctx->savedChildLayerOffsetX;
+  float savedY = _ctx->savedChildLayerOffsetY;
+  _ctx->savedChildLayerOffsetX = savedX + position.x;
+  _ctx->savedChildLayerOffsetY = savedY + position.y;
+  renderCSSDiv(out, geos[0], fill, stroke, 1.0f, BlendMode::Normal);
+  _ctx->savedChildLayerOffsetX = savedX;
+  _ctx->savedChildLayerOffsetY = savedY;
+  return true;
+}
+
 bool HTMLWriter::writeMergedBackgroundLayer(HTMLBuilder& out, const Layer* layer,
                                             LayoutMode parentLayout) {
   if (!_ctx->fadeVars.empty() || _ctx->bakedTextureLayers.count(layer) > 0) {
@@ -3422,7 +3524,7 @@ void HTMLWriter::writeLayer(HTMLBuilder& out, const Layer* layer, float parentAl
   }
 
   if (!isFlexItem && !distributeAlpha &&
-      (writeCollapsedInlineSvg(out, layer) ||
+      (writeCollapsedInlineSvg(out, layer) || writeCollapsedShapeLayer(out, layer) ||
        writeMergedBackgroundLayer(out, layer, parentLayout))) {
     return;
   }

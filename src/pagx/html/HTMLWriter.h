@@ -1028,6 +1028,7 @@ class HTMLWriter {
   // Emitting that as "layer div + inner background div" would add a wrapper layer per round trip,
   // so fold the paint into the layer's own div when the shape fills the box exactly.
   bool writeMergedBackgroundLayer(HTMLBuilder& out, const Layer* layer, LayoutMode parentLayout);
+  bool writeCollapsedShapeLayer(HTMLBuilder& out, const Layer* layer);
   void writeLayerInner(HTMLBuilder& out, const Layer* layer, float contentAlpha,
                        bool childDistribute, bool isFlexContainer);
   // `containerPadding` is the padding of the nearest layout container (Layer / Group) supplying
