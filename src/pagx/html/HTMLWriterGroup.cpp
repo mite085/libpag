@@ -20,7 +20,6 @@
 #include <cmath>
 #include <string>
 #include "base/utils/MathUtil.h"
-#include "pagx/PAGXDocument.h"
 #include "pagx/html/HTMLWriter.h"
 #include "pagx/nodes/Composition.h"
 #include "pagx/nodes/Fill.h"
@@ -163,10 +162,6 @@ void HTMLWriter::writeRepeater(HTMLBuilder& out, const Repeater* rep,
       // the ids have to stay unique or every instance would target the first one's tag.
       if (_ctx->animation.scope != 0) {
         copyId += "__" + std::to_string(_ctx->animation.scope);
-      }
-      // Check the final scoped name against the document before emitting the copy.
-      while (_document != nullptr && _document->findNode(copyId) != nullptr) {
-        copyId = _ctx->nextId("pagx-repeater-copy-");
       }
     }
     if (animated || !m.isIdentity() || ea < 1.0f) {
