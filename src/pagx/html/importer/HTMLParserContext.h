@@ -100,27 +100,6 @@ class HTMLParserContext {
   Layer* convertTextLeaf(const std::shared_ptr<DOMNode>& element, const HTMLBoxAttributes& box,
                          const HTMLInheritedStyle& inherited);
 
-  // html-snapshot always renders a text leaf as a positioned box div wrapping a single line span.
-  // Collapsing that wrapper back into one text layer keeps the exporter's one-div-per-layer output
-  // stable across HTML -> PAGX -> HTML round trips instead of adding a container layer per pass.
-  bool canCollapseTextWrapper(const std::shared_ptr<DOMNode>& element,
-                              const HTMLBoxAttributes& box);
-  Layer* convertTextWrapper(const std::shared_ptr<DOMNode>& element, const HTMLBoxAttributes& box,
-                            const HTMLInheritedStyle& inherited);
-  bool resolveVerticalTextLeaf(const std::shared_ptr<DOMNode>& element,
-                               const HTMLInheritedStyle& inherited, int depth,
-                               std::shared_ptr<DOMNode>& leafOut, HTMLInheritedStyle& leafStyleOut);
-  Layer* convertVerticalTextWrapper(const std::shared_ptr<DOMNode>& element,
-                                    const HTMLBoxAttributes& box,
-                                    const HTMLInheritedStyle& inherited);
-  bool tryAbsorbMarkedTextWrapper(Layer* host, const HTMLBoxAttributes& box);
-
-  // Recognizes the exported scrollRect wrapper pair (absolute overflow:hidden viewport containing a
-  // transparent absolute offset box) and restores Layer.scrollRect instead of materializing both
-  // wrappers as helper Layers. Returns the offset element whose children are the real content.
-  std::shared_ptr<DOMNode> tryAbsorbExportedScrollRect(const std::shared_ptr<DOMNode>& element,
-                                                       const HTMLBoxAttributes& box, Layer* layer);
-
   // <img> conversion.
   Layer* convertImage(const std::shared_ptr<DOMNode>& element, const HTMLBoxAttributes& box);
 
@@ -341,7 +320,6 @@ class HTMLParserContext {
     float referenceHeightPx = NAN;
   };
   std::unordered_map<const DOMNode*, PendingCamera> _pendingChildCamera = {};
-  std::unordered_set<Layer*> _textWrapperLayers = {};
 
   Layer* wrapInCameraLayer(Layer* parent, Layer* child, const std::shared_ptr<DOMNode>& element,
                            const HTMLParentCamera& camera, float referenceWidthPx,

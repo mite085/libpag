@@ -397,9 +397,7 @@ void HTMLTextFragmentBuilder::collectFragments(const std::shared_ptr<DOMNode>& e
 
 Layer* HTMLTextFragmentBuilder::convertTextLeaf(const std::shared_ptr<DOMNode>& element,
                                                 const HTMLBoxAttributes& box,
-                                                const HTMLInheritedStyle& inherited,
-                                                bool fromWrapper,
-                                                const std::shared_ptr<DOMNode>& fragmentRoot) {
+                                                const HTMLInheritedStyle& inherited) {
   if (element->findAttribute("data-pagx-text") != nullptr) {
     // WOFF2 round-trip span host: the DOM text nodes hold PUA glyph characters; restore the
     // original semantics from the data-pagx-* attributes instead of collecting them.
@@ -411,12 +409,12 @@ Layer* HTMLTextFragmentBuilder::convertTextLeaf(const std::shared_ptr<DOMNode>& 
     return buildPAGXTextHost(element, std::vector<TextFragment>{std::move(frag)}, box, inherited);
   }
   std::vector<TextFragment> fragments;
-  collectFragments(fragmentRoot != nullptr ? fragmentRoot : element, inherited, fragments);
+  collectFragments(element, inherited, fragments);
   collapseFragmentWhitespace(fragments);
   if (fragments.empty()) {
     return nullptr;
   }
-  if (box.absolute && !fromWrapper) {
+  if (box.absolute) {
     _diagnostics.warn("html: position: absolute on text leaf '<" + element->name +
                       ">' is downgraded to absolute on the surrounding Layer");
   }
