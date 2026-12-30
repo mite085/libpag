@@ -503,6 +503,14 @@ def build_index_html(reports, meta, out_dir: Path) -> str:
     cases_html = "\n".join(chapter_sections)
     if not cases_html:
         cases_html = '<div class="empty">过滤后没有需要展示的用例。</div>'
+    failures = meta.get("failures", [])
+    failures_html = ""
+    if failures:
+        entries = "".join(
+            f'<details><summary>{esc(item["seed"])}</summary><pre>{esc(item["error"])}</pre></details>'
+            for item in failures
+        )
+        failures_html = f'<section><h2>执行失败（{len(failures)}）</h2>{entries}</section>'
     rounds = meta.get("rounds", 0)
     return f"""<!DOCTYPE html>
 <html>
@@ -588,6 +596,7 @@ def build_index_html(reports, meta, out_dir: Path) -> str:
 <body>
 <h1>HTML 往返原始对比</h1>
 <div class="meta">保留 <span id="visible-count">{len(kept_reports)}</span> / 原始 {total_count} 用例（已过滤稳定中档 {filtered_count} 个）· {rounds} 轮（H1..H{rounds + 1}）· 生成 {esc(meta.get("generated_at", ""))}</div>
+{failures_html}
 <nav class="toc">
   <div class="toc-title">目录（按资源目录组织）</div>
 {toc_html}
