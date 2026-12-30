@@ -3411,8 +3411,17 @@ bool HTMLWriter::writeMergedBackgroundLayer(HTMLBuilder& out, const Layer* layer
       layer->hasScrollRect || layer->clipToBounds || !layer->matrix.isIdentity() ||
       !layer->matrix3D.isIdentity() || HasLayerTransformComponents(layer) ||
       !FloatNearlyZero(layer->anchor.x) || !FloatNearlyZero(layer->anchor.y) ||
-      !layer->children.empty() || layer->contents.size() != 2 || std::isnan(layer->width) ||
-      std::isnan(layer->height) || layer->width <= 0.0f || layer->height <= 0.0f) {
+      !layer->children.empty() || layer->contents.size() != 2) {
+    return false;
+  }
+  float bgWidth = layer->width;
+  float bgHeight = layer->height;
+  if (std::isnan(bgWidth) || std::isnan(bgHeight)) {
+    const auto bounds = layer->layoutBounds();
+    bgWidth = bounds.width;
+    bgHeight = bounds.height;
+  }
+  if (std::isnan(bgWidth) || std::isnan(bgHeight) || bgWidth <= 0.0f || bgHeight <= 0.0f) {
     return false;
   }
   auto* geometry = layer->contents[0];
@@ -3421,11 +3430,21 @@ bool HTMLWriter::writeMergedBackgroundLayer(HTMLBuilder& out, const Layer* layer
     return false;
   }
   auto* layoutNode = LayoutNode::AsLayoutNode(geometry);
-  if (layoutNode == nullptr || layoutNode->percentWidth != 100.0f ||
-      layoutNode->percentHeight != 100.0f || !std::isnan(layoutNode->left) ||
-      !std::isnan(layoutNode->right) || !std::isnan(layoutNode->top) ||
-      !std::isnan(layoutNode->bottom) || !std::isnan(layoutNode->centerX) ||
-      !std::isnan(layoutNode->centerY)) {
+  if (layoutNode == nullptr) {
+    return false;
+  }
+  const bool percentFullBox = layoutNode->percentWidth == 100.0f &&
+                              layoutNode->percentHeight == 100.0f && std::isnan(layoutNode->left) &&
+                              std::isnan(layoutNode->right) && std::isnan(layoutNode->top) &&
+                              std::isnan(layoutNode->bottom) && std::isnan(layoutNode->centerX) &&
+                              std::isnan(layoutNode->centerY);
+  const bool constrainedFullBox =
+      FloatNearlyZero(layoutNode->left) && FloatNearlyZero(layoutNode->right) &&
+      FloatNearlyZero(layoutNode->top) && FloatNearlyZero(layoutNode->bottom) &&
+      std::isnan(layoutNode->width) && std::isnan(layoutNode->height) &&
+      std::isnan(layoutNode->percentWidth) && std::isnan(layoutNode->percentHeight) &&
+      std::isnan(layoutNode->centerX) && std::isnan(layoutNode->centerY);
+  if (!percentFullBox && !constrainedFullBox) {
     return false;
   }
   const Point* geometryPosition = nullptr;
@@ -3455,17 +3474,23 @@ bool HTMLWriter::writeMergedBackgroundLayer(HTMLBuilder& out, const Layer* layer
 
   auto layoutStyle = buildLayerLayoutStyle(layer, nullptr, false, parentLayout);
   std::string style = layoutStyle.style;
+  if (style.find("left:") == std::string::npos) {
+    style += ";left:0px";
+  }
+  if (style.find("top:") == std::string::npos) {
+    style += ";top:0px";
+  }
   if (geometryType == NodeType::Ellipse) {
     style += ";border-radius:50%";
   } else {
     float roundness = static_cast<const Rectangle*>(geometry)->roundness;
-    roundness = std::min(roundness, std::min(layer->width / 2, layer->height / 2));
+    roundness = std::min(roundness, std::min(bgWidth / 2, bgHeight / 2));
     if (roundness > 0.0f) {
       style += ";border-radius:" + CssFloatToString(roundness) + "px";
     }
   }
   float ca = 1.0f;
-  std::string css = colorToCSS(fill->color, &ca, 0, 0, layer->width, layer->height);
+  std::string css = colorToCSS(fill->color, &ca, 0, 0, bgWidth, bgHeight);
   if (ca * fill->alpha < 1.0f) {
     style += ";background-color:" + ColorToRGBA(solid->color, fill->alpha);
   } else {
