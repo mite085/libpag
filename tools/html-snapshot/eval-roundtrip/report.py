@@ -365,7 +365,7 @@ def build_case_html(report, out_dir: Path) -> str:
         round_index = generation["round"]
         raw = raw_texts[index]
         lines = lines_per_column[index]
-        parts.append(
+        col_open = (
             f'<div class="col" data-round="{round_index}">'
             f'<div class="col-head">'
             f'<div class="col-title"><a href="{esc(seed)}/H{round_index}.html">'
@@ -374,28 +374,31 @@ def build_case_html(report, out_dir: Path) -> str:
             f"</div>"
             f'<div class="code-scroll"><pre class="raw">'
         )
+        pre_parts = []
         if raw is None:
-            parts.append(
+            pre_parts.append(
                 '<div class="line ctx"><span class="ln"></span>'
                 '<span class="lt">（缺少 H%d.html）</span></div>' % round_index
             )
         else:
             for item in build_line_items(lines, marks[index]):
                 if item[0] == "gap":
-                    parts.append(
+                    pre_parts.append(
                         f'<div class="line gap"><span class="ln"></span>'
                         f'<span class="lt">⋯ 省略 {item[2]} 行 ⋯</span></div>'
                     )
                     continue
                 _, k, kind = item
                 cls = "line" if kind is None else f"line {kind}"
-                parts.append(
+                pre_parts.append(
                     f'<div class="{cls}"><span class="ln">{k + 1}</span>'
                     f'<span class="lt">{esc(lines[k])}</span></div>'
                 )
             if raw.endswith("\n") is False and not lines:
-                parts.append('<div class="line"><span class="ln">1</span><span class="lt"></span></div>')
-        parts.append("</pre></div></div>")
+                pre_parts.append(
+                    '<div class="line"><span class="ln">1</span><span class="lt"></span></div>'
+                )
+        parts.append(col_open + "".join(pre_parts) + "</pre></div></div>")
     parts.append("</div></section>")
     return "\n".join(parts)
 
@@ -553,7 +556,7 @@ def build_index_html(reports, meta, out_dir: Path) -> str:
   .code-scroll {{ flex: 1 1 auto; min-height: 0; overflow: auto; }}
   pre.raw {{ margin: 0; padding: 5px 0; font-family: ui-monospace, Menlo, monospace; font-size: 11px; line-height: 1.42; white-space: pre; color: #0f172a; width: max-content; min-width: 100%; }}
   .line {{ display: block; padding: 0; min-height: 1.42em; white-space: pre; }}
-  .line .ln {{ display: inline-block; width: 42px; padding: 0 8px 0 0; text-align: right; color: #94a3b8; user-select: none; position: sticky; left: 0; background: #fff; border-right: 1px solid #e2e8f0; }}
+  .line .ln {{ display: inline-block; box-sizing: border-box; width: 30px; padding: 0 3px 0 0; text-align: right; color: #94a3b8; font-size: 10px; user-select: none; position: sticky; left: 0; background: #fff; border-right: 1px solid #e2e8f0; }}
   .line .lt {{ padding: 0 6px 0 8px; white-space: pre; }}
   .line.add {{ background: #d1fae5; color: #065f46; }}
   .line.add .ln {{ background: #d1fae5; color: #065f46; }}
@@ -565,6 +568,8 @@ def build_index_html(reports, meta, out_dir: Path) -> str:
   .line.gap .ln {{ background: #f8fafc; }}
   .case.diff-only .line.same {{ display: none; }}
   .case.diff-only .line.gap {{ display: block; }}
+  .case.diff-only.diff-collapsed .columns {{ display: none; }}
+  .case.diff-only.diff-collapsed .col-controls > :not(.diff-toggle) {{ display: none; }}
   .hidden {{ display: none !important; }}
   .empty {{ padding: 18px; color: #64748b; }}
 </style>
@@ -669,10 +674,16 @@ def build_index_html(reports, meta, out_dir: Path) -> str:
     }});
   }}
   var globalDiffToggle = document.getElementById('diff-toggle-all');
+  function updateDiffCollapse(caseEl) {{
+    var changed = caseEl.querySelectorAll('.line.add, .line.del, .line.chg').length;
+    var collapsed = caseEl.classList.contains('diff-only') && changed <= 4;
+    caseEl.classList.toggle('diff-collapsed', collapsed);
+  }}
   function setCaseDiff(caseEl, on) {{
     caseEl.classList.toggle('diff-only', on);
     var toggle = caseEl.querySelector('.diff-toggle');
     if (toggle) toggle.classList.toggle('active', on);
+    updateDiffCollapse(caseEl);
   }}
   function syncGlobalDiffToggle() {{
     if (!globalDiffToggle) return;
