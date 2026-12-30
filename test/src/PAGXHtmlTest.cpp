@@ -1332,6 +1332,31 @@ CLI_TEST(PAGXHtmlTest, ColorLinearGradient) {
   EXPECT_NE(html.find("linear-gradient"), std::string::npos);
 }
 
+// A pixel-space linear gradient whose endpoints drift a hair inside the box used to emit a
+// duplicate 0% / 100% stop each export, and the importer kept it as a new ColorStop every round.
+CLI_TEST(PAGXHtmlTest, LinearGradientBoundaryStopsDoNotDuplicate) {
+  const char* xml = R"(<pagx width="240" height="100">
+    <Layer left="0" top="0" width="240" height="100">
+      <Rectangle width="100%" height="100%"/>
+      <Fill>
+        <LinearGradient startPoint="120.000015,-0.0000152587891" endPoint="119.999985,100"
+                        fitsToGeometry="false">
+          <ColorStop offset="0" color="#334155"/>
+          <ColorStop offset="1" color="#475569"/>
+        </LinearGradient>
+      </Fill>
+    </Layer>
+  </pagx>)";
+  pagx::HTMLExportOptions options;
+  options.extractStyleSheet = false;
+  auto html = LoadXMLAndConvert(xml, options);
+  ASSERT_FALSE(html.empty());
+  EXPECT_NE(html.find("linear-gradient(180deg,#334155 0%,#475569 100%)"), std::string::npos)
+      << html;
+  EXPECT_EQ(html.find("#475569 100%,#475569 100%"), std::string::npos) << html;
+  EXPECT_EQ(html.find("#334155 0%,#334155 0%"), std::string::npos) << html;
+}
+
 CLI_TEST(PAGXHtmlTest, ColorRadialGradient) {
   auto html =
       LoadAndConvert(ProjectPath::Absolute("resources/pagx_to_html/color_radial_gradient.pagx"));
@@ -3012,6 +3037,35 @@ CLI_TEST(PAGXHtmlTest, DashedStrokeWrapperChainCollapsesToSingleSvg) {
   EXPECT_EQ(html.find("transform:translate(1px,1px)"), std::string::npos) << html;
   EXPECT_NE(html.find("stroke-dasharray=\"4,3\""), std::string::npos) << html;
   EXPECT_NE(html.find("viewBox=\"-1 -1 112 112\""), std::string::npos) << html;
+}
+
+// Anonymous wrapper chains around multi-group inline SVG leaves fold into one SVG viewport with
+// local viewBox scaling, so the wrapper layers do not multiply each round.
+CLI_TEST(PAGXHtmlTest, InlineSvgWrapperChainWithGroupsCollapses) {
+  auto doc = pagx::PAGXImporter::FromXML(R"(<pagx width="80" height="80">
+    <Layer width="40" height="40" left="10" top="10" includeInLayout="false">
+      <Layer width="20" height="20" left="0" top="0" matrix="2,0,0,2,0,0"
+             includeInLayout="false">
+        <Group>
+          <Path data="M0 0L10 0L10 10L0 10Z"/>
+          <Fill color="#FF0000"/>
+        </Group>
+        <Group>
+          <Path data="M0 0L10 10"/>
+          <Stroke color="#000000" width="1"/>
+        </Group>
+      </Layer>
+    </Layer>
+  </pagx>)");
+  pagx::HTMLExportOptions options;
+  options.extractStyleSheet = false;
+  auto html = ConvertToHTML(doc, options);
+  ASSERT_FALSE(html.empty());
+  EXPECT_EQ(CountOccurrences(html, "<svg"), 1u) << html;
+  EXPECT_EQ(CountOccurrences(html, "<path"), 2u) << html;
+  EXPECT_EQ(CountOccurrences(html, "<div"), 1u) << html;
+  EXPECT_NE(html.find("fill=\"#FF0000\""), std::string::npos) << html;
+  EXPECT_NE(html.find("stroke=\"#000000\""), std::string::npos) << html;
 }
 
 // =============================================================================

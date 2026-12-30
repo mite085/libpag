@@ -1027,6 +1027,9 @@ class HTMLWriter {
   // Without the collapse each HTML round trip adds three wrapper Layers per generation.
   // Returns false for anything more specific, leaving the generic layer writer in charge.
   bool writeCollapsedInlineSvg(HTMLBuilder& out, const Layer* layer);
+  bool collectCollapsedInlineSvgElements(const std::vector<Element*>& elements,
+                                         const Matrix& transform,
+                                         std::vector<PendingSVGDraw>* draws);
   // Snapshot splits a layer's own background geometry into a positioned child div, which HTML
   // import turns into an anonymous child Layer whose only content is a 100%-sized solid shape.
   // Emitting that as "layer div + inner background div" would add a wrapper layer per round trip,

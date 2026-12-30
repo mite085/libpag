@@ -399,18 +399,24 @@ std::string CSSStops(const std::vector<ColorStop*>& stops) {
   std::string r;
   r.reserve(stops.size() * 32);
   bool first = true;
+  std::string previous;
   for (size_t i = 0; i < stops.size(); i++) {
     if (!stops[i]) {
+      continue;
+    }
+    std::string piece = ColorToRGBA(stops[i]->color);
+    piece += ' ';
+    piece += CssFloatToString(stops[i]->offset * 100.0f);
+    piece += '%';
+    if (!first && piece == previous) {
       continue;
     }
     if (!first) {
       r += ',';
     }
     first = false;
-    r += ColorToRGBA(stops[i]->color);
-    r += ' ';
-    r += CssFloatToString(stops[i]->offset * 100.0f);
-    r += '%';
+    r += piece;
+    previous = piece;
   }
   return r;
 }

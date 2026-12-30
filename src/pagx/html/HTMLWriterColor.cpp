@@ -73,6 +73,33 @@ static bool ResolveUniformGradientColor(const Gradient* gradient, Color* color) 
   return true;
 }
 
+// Snaps a gradient position within the mapping tolerance onto the exact edge and deduplicates
+// consecutive identical stops. Without the tolerance, float noise around 0 / 1 emits a second
+// "0%" / "100%" stop each round, which the importer keeps as a new ColorStop.
+static float GradientStopPercent(float t) {
+  constexpr float epsilon = 1e-4f;
+  if (std::abs(t) <= epsilon) {
+    return 0.0f;
+  }
+  if (std::abs(t - 1.0f) <= epsilon) {
+    return 100.0f;
+  }
+  return t * 100.0f;
+}
+
+static void AppendGradientStop(std::string* stops, const Color& color, float positionPercent) {
+  std::string piece = ColorToRGBA(color) + " " + CssFloatToString(positionPercent) + "%";
+  if (!stops->empty()) {
+    size_t comma = stops->rfind(',');
+    std::string previous = comma == std::string::npos ? *stops : stops->substr(comma + 1);
+    if (previous == piece) {
+      return;
+    }
+    *stops += ",";
+  }
+  *stops += piece;
+}
+
 std::string HTMLWriter::buildLinearGradientCSS(const LinearGradient* g, float boxLeft, float boxTop,
                                                float boxWidth, float boxHeight) {
   if (!g->matrix.isIdentity()) {
@@ -116,9 +143,9 @@ std::string HTMLWriter::buildLinearGradientCSS(const LinearGradient* g, float bo
         }
         std::string stops;
         size_t firstIndex = 0;
-        if (startT > 0.0f) {
-          stops += ColorToRGBA(firstStop->color) + " 0%," + ColorToRGBA(firstStop->color) + " " +
-                   CssFloatToString(startT * 100.0f) + "%";
+        if (startT > GRADIENT_MAPPING_EPSILON) {
+          AppendGradientStop(&stops, firstStop->color, 0.0f);
+          AppendGradientStop(&stops, firstStop->color, startT * 100.0f);
           float mapped0 = startT + g->colorStops[0]->offset * (endT - startT);
           if (std::abs(mapped0 - startT) <= GRADIENT_MAPPING_EPSILON) {
             firstIndex = 1;
@@ -129,19 +156,14 @@ std::string HTMLWriter::buildLinearGradientCSS(const LinearGradient* g, float bo
             continue;
           }
           float mapped = startT + g->colorStops[i]->offset * (endT - startT);
-          if (!stops.empty()) {
-            stops += ",";
-          }
-          stops +=
-              ColorToRGBA(g->colorStops[i]->color) + " " + CssFloatToString(mapped * 100.0f) + "%";
+          AppendGradientStop(&stops, g->colorStops[i]->color, GradientStopPercent(mapped));
         }
-        if (endT < 1.0f) {
+        if (endT < 1.0f - GRADIENT_MAPPING_EPSILON) {
           float mappedLast = startT + g->colorStops.back()->offset * (endT - startT);
           if (std::abs(mappedLast - endT) > GRADIENT_MAPPING_EPSILON) {
-            stops +=
-                "," + ColorToRGBA(lastStop->color) + " " + CssFloatToString(endT * 100.0f) + "%";
+            AppendGradientStop(&stops, lastStop->color, endT * 100.0f);
           }
-          stops += "," + ColorToRGBA(lastStop->color) + " 100%";
+          AppendGradientStop(&stops, lastStop->color, 100.0f);
         }
         return "linear-gradient(" + CssFloatToString(ang) + "deg," + stops + ")";
       }
