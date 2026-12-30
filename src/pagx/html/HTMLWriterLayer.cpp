@@ -2789,15 +2789,17 @@ HTMLWriter::LayerLayoutStyle HTMLWriter::buildLayerLayoutStyle(
           repeaterOffsetX = unionLeft;
           repeaterOffsetY = unionTop;
         }
-        EmitLeftTopCss(style, positionSet, renderPos.x + repeaterOffsetX,
-                       renderPos.y + repeaterOffsetY);
+        if (!FloatNearlyZero(renderPos.x + repeaterOffsetX) ||
+            !FloatNearlyZero(renderPos.y + repeaterOffsetY)) {
+          EmitLeftTopCss(style, positionSet, renderPos.x + repeaterOffsetX,
+                         renderPos.y + repeaterOffsetY);
+        }
         if (unionWidth > 0) {
           style += ";width:" + CssFloatToString(unionWidth) + "px";
         }
         if (unionHeight > 0) {
           style += ";height:" + CssFloatToString(unionHeight) + "px";
         }
-        style += ";overflow:visible";
       }
     }
     if (!positionSet) {

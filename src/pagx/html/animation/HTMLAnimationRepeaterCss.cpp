@@ -217,7 +217,14 @@ std::string BuildCopyTransform(const Repeater* rep, const BundleChannelSet& chSe
     }
     Matrix m = BuildRepeaterCopyMatrixAtProg(
         rep, static_cast<float>(coverage.copyIndex) + values.offset, values);
-    css = MatrixTransformToCSS(m);
+    std::string matrixCss = MatrixTransformToCSS(m);
+    for (char c : matrixCss) {
+      if (c == ',') {
+        css += ", ";
+      } else {
+        css += c;
+      }
+    }
   }
   return css;
 }
@@ -270,10 +277,11 @@ void EmitRepeaterTransformCssAtFrame(const DomTargetBundle& bundle, const Bundle
   RepeaterProgress progress = BuildRepeaterProgress(chSet, values, decls);
   std::string css = BuildCopyTransform(rep, chSet, values, coverage, progress);
   AppendScaleExpression(css, chSet, values, coverage, progress);
-  // An identity copy has no matrix to print; `none` keeps the stop valid instead of emitting an
-  // empty declaration the browser would drop.
-  AppendCssDecl(decls, "transform", css.empty() ? "none" : css);
-  needsZeroOrigin = true;
+  // An identity copy has no matrix to print; an explicit zero translate keeps the stop valid and
+  // matches the scalar-track form used after a round trip.
+  AppendCssDecl(decls, "transform", css.empty() ? "translate(0px, 0px)" : css);
+  needsZeroOrigin =
+      css.find("rotate(") != std::string::npos || css.find("scale(") != std::string::npos;
 }
 
 // Emits the registered variables a repeater copy raises to its own exponent. The variable carries the

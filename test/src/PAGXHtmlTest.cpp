@@ -7758,14 +7758,14 @@ CLI_TEST(PAGXHtmlTest, AnimationRepeaterCopiesGrowsTheRow) {
   ASSERT_FALSE(html.empty());
   // Every copy the channel reaches is emitted, even though the document starts with one.
   for (int i = 0; i < 5; ++i) {
-    auto tag = FindTagContaining(html, "id=\"copyCount_copy" + std::to_string(i) + "\"");
+    auto tag = FindTagContaining(html, "id=\"anim" + std::to_string(i) + "\"");
     ASSERT_FALSE(tag.empty()) << i << html;
     EXPECT_NE(tag.find("animation:"), std::string::npos) << tag;
   }
   EXPECT_EQ(CountOccurrences(html, "@keyframes "), 5u) << html;
   // The last copy only exists at the end of the timeline.
-  auto lastRule = KeyframesRuleNamed(
-      html, AnimationNameOfTag(FindTagContaining(html, "id=\"copyCount_copy4\"")));
+  auto lastRule =
+      KeyframesRuleNamed(html, AnimationNameOfTag(FindTagContaining(html, "id=\"anim4\"")));
   ASSERT_FALSE(lastRule.empty()) << html;
   EXPECT_NE(RuleStopAt(lastRule, "0%").find("opacity: 0;"), std::string::npos) << lastRule;
   EXPECT_NE(RuleStopAt(lastRule, "100%").find("opacity: 1;"), std::string::npos) << lastRule;
@@ -7802,16 +7802,16 @@ CLI_TEST(PAGXHtmlTest, AnimationRepeaterRotationFansOutToCopies) {
   // Three copy rules plus the registered rotation track they all raise to their own index.
   EXPECT_EQ(CountOccurrences(html, "@keyframes "), 4u) << html;
   for (int i = 0; i < 3; ++i) {
-    auto tag = FindTagContaining(html, "id=\"copyFan_copy" + std::to_string(i) + "\"");
+    auto tag = FindTagContaining(html, "id=\"anim" + std::to_string(i) + "\"");
     ASSERT_FALSE(tag.empty()) << i << html;
     EXPECT_NE(tag.find("animation:"), std::string::npos) << tag;
   }
   // Copy i carries the repeater rotation multiplied by its own index, so the fan opens for real.
   // The tag now lists the rotation track first and the copy's own rule second, so the copy rule is
   // addressed by name instead of by "the tag's first animation".
-  auto rule0 = KeyframesRuleNamed(html, "pagx_copyFan_copy0_0");
-  auto rule1 = KeyframesRuleNamed(html, "pagx_copyFan_copy1_1");
-  auto rule2 = KeyframesRuleNamed(html, "pagx_copyFan_copy2_2");
+  auto rule0 = KeyframesRuleNamed(html, "pagx_anim0_0");
+  auto rule1 = KeyframesRuleNamed(html, "pagx_anim1_1");
+  auto rule2 = KeyframesRuleNamed(html, "pagx_anim2_2");
   // The angle is `rotation(t) * index`, so a full turn stays a real rotation instead of collapsing
   // through a matrix decomposition that reads 0 degrees at both ends.
   EXPECT_NE(rule0.find("rotate(calc(var(--pagx_rep_copyFan-rot) * 2deg))"), std::string::npos)
@@ -7819,7 +7819,7 @@ CLI_TEST(PAGXHtmlTest, AnimationRepeaterRotationFansOutToCopies) {
   EXPECT_NE(rule1.find("rotate(calc(var(--pagx_rep_copyFan-rot) * 1deg))"), std::string::npos)
       << rule1;
   // The outer copy takes index 0, so its matrix stays identity and the stop prints `none`.
-  EXPECT_NE(rule2.find("transform: none"), std::string::npos) << rule2;
+  EXPECT_NE(rule2.find("transform: translate(0px, 0px)"), std::string::npos) << rule2;
 }
 
 // A Layer's anchor is the pivot of its own pose: the runtime composes
@@ -11109,7 +11109,7 @@ CLI_TEST(PAGXHtmlTest, AnimationRepeaterAlphaClampFollowsTheOffset) {
   ASSERT_FALSE(html.empty());
   // The lowest copy has index 0, so its normalized position is `offset / 3` and it is the one the
   // clamp protects.
-  auto firstCopy = KeyframesRuleNamed(html, "pagx_repFade_copy2_2");
+  auto firstCopy = KeyframesRuleNamed(html, "pagx_anim2_2");
   ASSERT_FALSE(firstCopy.empty()) << html;
   EXPECT_NE(firstCopy.find("clamp(0, calc((var(--pagx_rep_repFade-off) + 0) / 3), 1)"),
             std::string::npos)
@@ -11154,7 +11154,7 @@ CLI_TEST(PAGXHtmlTest, AnimationRepeaterCopiesKeepOnlyTheirCrossings) {
   options.extractStyleSheet = false;
   auto html = LoadXMLAndConvert(xml, options);
   ASSERT_FALSE(html.empty());
-  auto firstCopy = FindTagContaining(html, "id=\"copyCount_copy0\"");
+  auto firstCopy = FindTagContaining(html, "id=\"anim0\"");
   ASSERT_FALSE(firstCopy.empty()) << html;
   auto rule = KeyframesRuleNamed(html, AnimationNameOfTag(firstCopy));
   ASSERT_FALSE(rule.empty()) << html;
@@ -11217,7 +11217,7 @@ CLI_TEST(PAGXHtmlTest, AnimationRepeaterOffsetMovesTheExponent) {
       << offsetRule;
   EXPECT_EQ(scaleRule.find("animation-timing-function"), std::string::npos) << scaleRule;
   // The copy raises the scale to a moving exponent and slides along the same variable.
-  auto copyRule = KeyframesRuleNamed(html, "pagx_rep_copy0_0");
+  auto copyRule = KeyframesRuleNamed(html, "pagx_anim0_0");
   ASSERT_FALSE(copyRule.empty()) << html;
   EXPECT_NE(copyRule.find("translate(calc(168px + var(--pagx_rep_rep-off) * 56px)"),
             std::string::npos)
@@ -11276,7 +11276,7 @@ CLI_TEST(PAGXHtmlTest, AnimationRepeaterScaleKeepsItsTwoKeys) {
   EXPECT_NE(varStops.front().find("1"), std::string::npos) << varStops.front();
   EXPECT_NE(varStops.back().find("2"), std::string::npos) << varStops.back();
   // Every copy raises that one variable to its own constant exponent.
-  auto firstCopy = KeyframesRuleNamed(html, "pagx_rep_copy0_0");
+  auto firstCopy = KeyframesRuleNamed(html, "pagx_anim0_0");
   ASSERT_FALSE(firstCopy.empty()) << html;
   EXPECT_NE(firstCopy.find("scale(pow(var(--pagx_rep_rep-sx), 2), 1)"), std::string::npos)
       << firstCopy;
@@ -11369,7 +11369,7 @@ CLI_TEST(PAGXHtmlTest, AnimationSampledRepeaterDeclaresItsApproximation) {
             std::string::npos)
       << html;
   // And the grid really is there: more than the two authored keys.
-  auto copy = FindTagContaining(html, "id=\"repMix_copy0\"");
+  auto copy = FindTagContaining(html, "id=\"anim0\"");
   ASSERT_FALSE(copy.empty()) << html;
   auto rule = KeyframesRuleNamed(html, AnimationNameOfTag(copy));
   ASSERT_FALSE(rule.empty()) << html;
