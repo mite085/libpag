@@ -679,6 +679,11 @@ export function pagxNormalizeProps(
   if (stroke != null) out['stroke'] = stroke;
   const dashOffset = pagxPickProp(raw, 'stroke-dashoffset', 'strokeDashoffset');
   if (dashOffset != null) out['stroke-dashoffset'] = dashOffset;
+  // An animated SVG `d` geometry (a polystar outline or a path whose vertices move) is authored as
+  // `d: path("<d>")` on the stops. Keeping it lets the importer re-express the outline as per-point
+  // channels, so the geometry follows the keyframe pose instead of the static rest pose.
+  const pathD = pagxPickProp(raw, 'd', 'd');
+  if (pathD != null) out['d'] = pathD;
   return out;
 }
 
@@ -1676,6 +1681,9 @@ export function pagxBuildCanonicalAnimation(
     if (s.props['stroke-dashoffset'] != null) {
       decls.push('stroke-dashoffset: ' + s.props['stroke-dashoffset']);
     }
+    if (s.props['d'] != null && s.props['d']) {
+      decls.push('d: ' + s.props['d']);
+    }
     for (const key of Object.keys(s.props)) {
       if (key.indexOf('--') === 0 && s.props[key] != null) {
         decls.push(key + ': ' + s.props[key]);
@@ -2032,6 +2040,60 @@ export function pagxUniformKeyframeEasing(rawKfs: unknown): string | null {
   return uniform;
 }
 
+// Reads the authored `transform` declaration that matches `el` from the document's style rules (a
+// class, id or type selector). PAGX writes the `translate(var(--x), var(--y))` composition on the
+// element's class, so the inline style is empty; the computed style resolves the variables to a
+// matrix and loses the variable names, so the rule text is the only place the axis names survive.
+// Later matching declarations win, mirroring CSS cascade order for rules (author rules only).
+export function pagxRuleTransform(el: Element): string {
+  try {
+    if (!document || !document.styleSheets) return '';
+    const sheets = Array.prototype.slice.call(document.styleSheets || []);
+    let found = '';
+    const matches = (selectorText: string): boolean => {
+      try {
+        return el.matches(selectorText);
+      } catch (_) {
+        return false;
+      }
+    };
+    const visit = (rules: CSSRuleList | ArrayLike<CSSRule>): void => {
+      for (let i = 0; i < rules.length; i++) {
+        const rule = rules[i] as unknown as {
+          cssRules?: unknown;
+          selectorText?: string;
+          style?: { getPropertyValue?: (name: string) => string };
+        };
+        if (rule && rule.cssRules) {
+          // @media / @supports / @layer wrap further rules; cascade applies them on match.
+          try {
+            visit(rule.cssRules as CSSRuleList);
+          } catch (_) {
+            /* skip unreadable group */
+          }
+          continue;
+        }
+        if (!rule || !rule.selectorText || !rule.style) continue;
+        if (!matches(rule.selectorText)) continue;
+        const value = (rule.style.getPropertyValue ? rule.style.getPropertyValue('transform') : '') || '';
+        if (value.trim()) found = value.trim();
+      }
+    };
+    for (const sheet of sheets) {
+      let rules: CSSRuleList | null = null;
+      try {
+        rules = sheet.cssRules || null;
+      } catch (_) {
+        continue; // cross-origin sheet
+      }
+      if (rules) visit(rules);
+    }
+    return found;
+  } catch (_) {
+    return '';
+  }
+}
+
 // Reads the axis → CSS variable names of a PAGX-exported `transform: translate(var(--x), var(--y))`
 // composition off the element's inline style. Only the two-axis translate form is recognised; any
 // other transform expression returns null so the generic variable-target capture keeps working.
@@ -2053,6 +2115,12 @@ export function pagxTranslateVarAxes(el: Element): { x: string; y: string } | nu
           break;
         }
       }
+    }
+    if (!tf) {
+      // PAGX emits the axis composition as a class rule (`transform: translate(var(--x), var(--y))`),
+      // so the inline style alone cannot see it. Read the authored value from the matching style
+      // rules (inline/author rules only; the computed `matrix(...)` would lose the var() names).
+      tf = pagxRuleTransform(el);
     }
     if (!tf) return null;
     const open = tf.indexOf('(');
@@ -2361,8 +2429,26 @@ export function pagxCollectWAAPI(
       const ct = effect.getComputedTiming();
       const durationMs = typeof ct.duration === 'number' ? ct.duration : 0;
       if (!durationMs || durationMs <= 0) continue;
-      const norm: Array<{ offset: number | null; props: Record<string, string> }> = [];
+      const norm: PagxAnimStop[] = [];
       const authoredTransforms: string[] = [];
+      // Per-stop timing authored inside the @keyframes rule (`animation-timing-function` on
+      // individual stops, e.g. the PAGX exporter's per-segment cubic-bezier). WAAPI exposes it as
+      // `easing` on each keyframe's getKeyframes() record; keep it on the stop so the canonical
+      // @keyframes re-emits it verbatim instead of collapsing the whole animation to `linear`.
+      // Recorded as a list of [offset, easing] pairs (objects are not reliably handled by the
+      // in-page IIFE bundling, and the lists are tiny).
+      const stopEasings: Array<[number, string]> = [];
+      const recordStopEasing = (offset: number | null, rawEasing: unknown) => {
+        if (offset == null || !isFinite(offset as number)) return;
+        stopEasings.push([Math.round((offset as number) * 1e6) / 1e6, pagxCanonicalEasing(rawEasing)]);
+      };
+      const lookupStopEasing = (offset: number): string | undefined => {
+        let found: string | undefined;
+        for (let k = 0; k < stopEasings.length; k++) {
+          if (stopEasings[k][0] === offset) found = stopEasings[k][1];
+        }
+        return found;
+      };
       // Used box dimensions of the animated element. Forwarded to
       // pagxNormalizeProps so percent translates resolve to absolute pixels.
       const tgtRect = (target as HTMLElement).getBoundingClientRect();
@@ -2382,6 +2468,8 @@ export function pagxCollectWAAPI(
         if (authoredTransform != null) {
           authoredTransforms.push(authoredTransform);
         }
+        const kfOffset = kf.computedOffset != null ? kf.computedOffset : kf.offset;
+        recordStopEasing(kfOffset != null ? kfOffset : null, (kf as { easing?: unknown }).easing);
         const props = pagxNormalizeProps(kf, tgtBox);
         if (Object.keys(props).length === 0) continue;
         const offset = kf.computedOffset != null ? kf.computedOffset : kf.offset;
@@ -2444,15 +2532,45 @@ export function pagxCollectWAAPI(
         }
         if (captured.length > before) continue;
       }
-      if (norm.length === 0) {
-        if (!pagxCaptureVariableTarget(captured, seen, anims, target as HTMLElement)) {
-          continue;
-        }
+      // A PAGX-exported translation track animates custom properties (`--pagx_*_x/y`): the WAAPI
+      // record above only carries the offsets, while the actual motion lives in the variable values
+      // the element composes into its `transform`. Capture those through the variable-target path
+      // even when the generic record is non-empty, otherwise the track is emitted as a no-op.
+      // A stop that rewrites `d` geometry (a keyframe outline on a shape) cannot be re-derived
+      // from computed style, so the generic record is the one to keep in that case.
+      const hasPathGeometry = norm.some((stop) => stop.props['d'] != null && stop.props['d'] !== '');
+      const variableCaptured = hasPathGeometry
+        ? false
+        : pagxCaptureVariableTarget(captured, seen, anims, target as HTMLElement);
+      if (variableCaptured || norm.length === 0) {
         continue;
+      }
+      // Attach the authored per-stop timing to every stop it belongs to. A stop's timing only
+      // governs the segment that starts there, so the final stop never carries one. When the last
+      // stop at an offset is followed by another stop at the same offset (duplicate rule), the
+      // timing stays on the last one; otherwise the timing of that offset is the effective one.
+      let perStopEasing = false;
+      if (stopEasings.length > 0) {
+        const sorted = norm.slice().sort((a, b) => (a.offset as number) - (b.offset as number));
+        for (let i = 0; i < sorted.length; i++) {
+          const stop = sorted[i];
+          const key = Math.round((stop.offset as number) * 1e6) / 1e6;
+          if (i === sorted.length - 1) continue;
+          const nextKey = Math.round((sorted[i + 1].offset as number) * 1e6) / 1e6;
+          if (nextKey === key) continue;
+          const timing = lookupStopEasing(key);
+          if (timing && timing !== 'linear') {
+            stop.easing = timing;
+            perStopEasing = true;
+          }
+        }
       }
       const uniformStopEasing = pagxUniformKeyframeEasing(rawKfs);
       const easing = uniformStopEasing ||
                      pagxResolveWaapiEasing(anim, effect, ct, target as HTMLElement);
+      // When every stop carries the same curve the animation-level timing can hold it alone and
+      // the stops stay clean (byte-identical output for uniform curves). When the stops disagree
+      // the individual timings are kept per stop and the animation-level timing is `linear`.
       captured.push({
         el: target as HTMLElement,
         keyframes: norm,
@@ -2460,7 +2578,7 @@ export function pagxCollectWAAPI(
         delayMs: typeof ct.delay === 'number' ? ct.delay : 0,
         iterations: ct.iterations,
         direction: ct.direction || 'normal',
-        timing: easing,
+        timing: perStopEasing && !uniformStopEasing ? 'linear' : easing,
       });
       seen.add(target);
     } catch (_) {
@@ -4058,6 +4176,7 @@ const PAGX_ANIM_FNS = [
   pagxResolveWaapiEasing,
   pagxCanonicalEasing,
   pagxUniformKeyframeEasing,
+  pagxRuleTransform,
   pagxTranslateVarAxes,
   pagxCaptureVariableTarget,
   pagxBuildCanonicalAnimation,

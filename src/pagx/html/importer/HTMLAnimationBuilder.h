@@ -82,15 +82,17 @@ class HTMLAnimationBuilder {
    * synthesised by the SVG resolver, through its scalar `rotation` channel so matrix interpolation
    * cannot move the pivot. Captured transform matrices map in SVG user (view-box) space; other
    * animated transforms apply the captured `transform-origin`, while fill-mode restores the raw
-   * static SVG transform. Honours the full comma-separated `animation` list (each entry becomes
+   * static SVG transform. An animated `d` geometry (`d: path("...")` keyframes) targets the
+   * outline Path through `dPathTargetId`, whose per-vertex float channels the SVG resolver wires
+   * to the path node. Honours the full comma-separated `animation` list (each entry becomes
    * its own `Animation`). `dashScale` (real path length / author `pathLength`) rescales
    * `stroke-dashoffset` keyframes into user units, mirroring the static dash scaling the SVG
    * importer applies. Returns true when at least one channel was emitted.
    */
   bool buildForInlineSvgShape(const std::unordered_map<std::string, std::string>& style,
                               const std::string& shapeTargetId, const std::string& rotationTargetId,
-                              const std::string& fillTargetId, const std::string& strokeTargetId,
-                              float dashScale);
+                              const std::string& dPathTargetId, const std::string& fillTargetId,
+                              const std::string& strokeTargetId, float dashScale);
 
   /** Collects provisional group origins before building channels, including SVG animation lists. */
   void prepareTiming(const std::unordered_map<std::string, std::string>& style, bool inlineSvg);

@@ -1027,23 +1027,42 @@ void HTMLWriter::writeText(HTMLBuilder& out, const Text* text, const Fill* fill,
     // the span at `text->position.x` and using translateX(-50%) for Center / -100% for End.
     bool multiLineAnchor =
         text->text.find('\n') != std::string::npos && text->textAnchor != TextAnchor::Start;
+    // The anchor delta an animated Text.x / Text.y applies is emitted as a `transform` delta on
+    // this span (left/top keyframes are not understood by the HTML importer). A centered or
+    // end-aligned span already carries a transform, so the delta is composed in front of it:
+    // `translate(dx, dy) translateX(-50%)`, with an explicit `transform` base whenever the text
+    // has an id so the static state and the keyframes agree. The two values are identical to the
+    // span's static placement, so unauthored text keeps the exact previous markup.
+    // Only an animated anchor has a `transform` base of its own; static text keeps the markup it
+    // had before this channel existed.
+    bool positionAnimated =
+        text->id.empty() ? false : _ctx->animation.animatedTextAnchors.count(text) > 0;
+    std::string anchorTranslate = "translate(0px,0px)";
+    if (positionAnimated) {
+      anchorTranslate = "translate(" + CssFloatToString(posX - text->position.x) + "px," +
+                        CssFloatToString(ty - text->position.y) + "px)";
+    }
+    std::string anchorPrefix = positionAnimated ? anchorTranslate : "";
     if (multiLineAnchor) {
       float anchorX = text->position.x;
       if (text->textAnchor == TextAnchor::Center) {
-        style += ";left:" + CssFloatToString(anchorX) +
-                 "px;transform:translateX(-50%);text-align:center";
+        style += ";left:" + CssFloatToString(anchorX) + "px;transform:" + anchorPrefix +
+                 "translateX(-50%);text-align:center";
       } else {
-        style += ";left:" + CssFloatToString(anchorX) +
-                 "px;transform:translateX(-100%);text-align:right";
+        style += ";left:" + CssFloatToString(anchorX) + "px;transform:" + anchorPrefix +
+                 "translateX(-100%);text-align:right";
       }
     } else if (text->textAnchor == TextAnchor::Center) {
-      style +=
-          ";left:" + CssFloatToString(posX) + "px;transform:translateX(-50%);text-align:center";
+      style += ";left:" + CssFloatToString(posX) + "px;transform:" + anchorPrefix +
+               "translateX(-50%);text-align:center";
     } else if (text->textAnchor == TextAnchor::End) {
-      style +=
-          ";left:" + CssFloatToString(posX) + "px;transform:translateX(-100%);text-align:right";
+      style += ";left:" + CssFloatToString(posX) + "px;transform:" + anchorPrefix +
+               "translateX(-100%);text-align:right";
     } else {
       style += ";left:" + CssFloatToString(posX) + "px";
+      if (positionAnimated) {
+        style += ";transform:" + anchorTranslate;
+      }
     }
     if (!text->id.empty()) {
       // The frame list shifts this anchor when the x/y channel is animated.

@@ -195,33 +195,37 @@ PolystarValues ResolvePolystarValues(const Polystar* star, const BundleChannelSe
 // path rewrite a baked outline would need. A flattened Group's matrix is baked into the static `d`,
 // so there the outline has to be rebuilt in that space instead: a group-local translate would no
 // longer land the shape where the static outline put it.
-void AppendPolystarRigidMove(const BundleChannelSet& chSet, PolystarValues& values,
-                             std::string& decls, bool& needsZeroOrigin) {
+//
+// The translate is the delta from the shape's authored anchor, not its absolute position: the
+// static `d` already places the outline at that anchor, so a delta `transform` composes with it.
+// An absolute translate here would move the shape a second time and misplace it.
+void AppendPolystarRigidMove(const BundleChannelSet& chSet, const Polystar* star,
+                             PolystarValues& values, std::string& decls, bool& needsZeroOrigin) {
   if (chSet.hasShapeMatrix) {
     return;
   }
   std::string transform;
-  double centerX = values.centerX;
-  double centerY = values.centerY;
-  double rotation = values.rotation;
-  values.centerX = 0.0f;
-  values.centerY = 0.0f;
-  values.rotation = 0.0f;
-  if (!FloatNearlyZero(static_cast<float>(centerX)) ||
-      !FloatNearlyZero(static_cast<float>(centerY))) {
-    transform = "translate(" + CssFloatToString(static_cast<float>(centerX)) + "px, " +
-                CssFloatToString(static_cast<float>(centerY)) + "px)";
+  const bool rotationAnimated = !FloatNearlyZero(values.rotation - star->rotation);
+  if (rotationAnimated) {
+    // A rotation pivots about the outline's own centre; the outline would have to be rebuilt
+    // around the origin to rotate on the tag. Keep that route in the `d` rewrite below.
+    return;
   }
-  if (!FloatNearlyZero(static_cast<float>(rotation))) {
-    if (!transform.empty()) {
-      transform += ' ';
-    }
-    transform += "rotate(" + CssFloatToString(static_cast<float>(rotation)) + "deg)";
-  }
-  if (!transform.empty()) {
-    AppendCssDecl(decls, "transform", transform);
-    needsZeroOrigin = true;
-  }
+  // Only the position slid: the static `d` already places the outline at its authored anchor, so
+  // the tag carries just the delta. Keeping `d` identical to the static outline lets the
+  // keyframe channels pair with the static geometry (a rewritten origin-relative `d` would need
+  // the whole SVG box remapped).
+  const double deltaX = values.centerX - static_cast<double>(star->renderPosition().x);
+  const double deltaY = values.centerY - static_cast<double>(star->renderPosition().y);
+  values.centerX = static_cast<float>(star->renderPosition().x);
+  values.centerY = static_cast<float>(star->renderPosition().y);
+  values.rotation = star->rotation;
+  transform = "translate(" + CssFloatToString(static_cast<float>(deltaX)) + "px, " +
+              CssFloatToString(static_cast<float>(deltaY)) + "px)";
+  // Emitted on every stop, including the zero-delta start: a stop with no declaration renders an
+  // empty rule and the animation then interpolates from the element's static transform instead.
+  AppendCssDecl(decls, "transform", transform);
+  needsZeroOrigin = true;
 }
 
 void EmitPolystarCss(const BundleChannelSet& chSet, const Polystar* star, Frame t,
@@ -230,7 +234,18 @@ void EmitPolystarCss(const BundleChannelSet& chSet, const Polystar* star, Frame 
     return;
   }
   PolystarValues values = ResolvePolystarValues(star, chSet, t);
-  AppendPolystarRigidMove(chSet, values, decls, needsZeroOrigin);
+  AppendPolystarRigidMove(chSet, star, values, decls, needsZeroOrigin);
+  // A position/rotation slide that stays rigid rides on `transform` alone; rewriting `d` with the
+  // same outline would only repeat the static geometry on every stop. Roundness, radius and point
+  // count reshape the outline, so they keep the `d` rewrite below.
+  const bool outlineAnimated =
+      chSet.starPointCountCh != nullptr || chSet.starOuterRadiusCh != nullptr ||
+      chSet.starInnerRadiusCh != nullptr || chSet.starOuterRoundnessCh != nullptr ||
+      chSet.starInnerRoundnessCh != nullptr || chSet.hasShapeMatrix ||
+      !FloatNearlyZero(values.rotation - star->rotation);
+  if (!outlineAnimated) {
+    return;
+  }
   // An animated roundness keeps the curve structure at every stop, so two keys describe the whole
   // bend: the handles are affine in the roundness, and a zero-roundness cubic collapses onto the
   // straight edge it would draw otherwise.

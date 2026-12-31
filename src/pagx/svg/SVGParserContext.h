@@ -396,6 +396,9 @@ class SVGParserContext {
   // Layers whose rotate-about-point animation was hoisted onto a parent pivot layer. Their matrix
   // keyframes are rewritten to pure rotation (no pivot compensation) during buildAnimation.
   std::unordered_map<const Layer*, std::pair<float, float>> _pivotNormalizedLayers = {};
+  // Shape layers the HTML importer marked as CSS animation hosts (their x/y channels must stay
+  // live, so a viewBox content offset rides on the layer position instead of its matrix).
+  std::unordered_set<const Layer*> _animatedShapeLayers = {};
 
   // PAGX node info for each animated SVG element, populated during convertToLayer and consumed
   // by buildAnimation. Key matches _smilAnimations so the two maps can be walked together.

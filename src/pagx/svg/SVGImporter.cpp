@@ -260,7 +260,23 @@ std::shared_ptr<PAGXDocument> SVGParserContext::parseDOM(const std::shared_ptr<X
   if (needsContentTransform) {
     if (convertedLayers.size() == 1) {
       auto* singleLayer = convertedLayers[0];
-      singleLayer->matrix = contentMatrix * singleLayer->matrix;
+      // A pure viewBox-origin (or 1:1 shift) offset on an animated shape layer rides on the
+      // layer's `x` / `y` instead of `matrix`: a static matrix masks the animation's `x` / `y`
+      // channels at runtime, so an animated pure translation would be dropped.
+      const bool pureTranslate =
+          std::abs(contentMatrix.a - 1.0f) < 1e-4f && std::abs(contentMatrix.b) < 1e-4f &&
+          std::abs(contentMatrix.c) < 1e-4f && std::abs(contentMatrix.d - 1.0f) < 1e-4f;
+      if (pureTranslate && singleLayer->matrix.isIdentity() &&
+          _animatedShapeLayers.count(singleLayer) > 0) {
+        // Layout offset (not `x`/`y`): layout composes outside the animated local translation, so
+        // an animation-driven `x`/`y` channel does not overwrite the viewBox origin shift.
+        singleLayer->left =
+            (std::isnan(singleLayer->left) ? 0.0f : singleLayer->left) + contentMatrix.tx;
+        singleLayer->top =
+            (std::isnan(singleLayer->top) ? 0.0f : singleLayer->top) + contentMatrix.ty;
+      } else {
+        singleLayer->matrix = contentMatrix * singleLayer->matrix;
+      }
       _contentMatrix = contentMatrix;
       _contentMatrixBakedIntoLayer = true;
       _contentMatrixLayer = singleLayer;
@@ -586,7 +602,23 @@ Layer* SVGParserContext::convertToLayer(const std::shared_ptr<DOMNode>& element,
     // resolved pixel pivot. Wrapping the vector elements here lets the HTML animation builder emit
     // a scalar Group.rotation channel for pure rotations. The static position and anchor cancel,
     // so the wrapper is visually neutral before animation is applied.
+    // HTMLImporter marks a shape whose `d` keyframes geometry-animate it with a private path id.
+    // The path node carries the per-vertex float channels (`point{i}.x/.y`), so it needs the id the
+    // pre-resolve animation objects target.
+    std::string pathAnimId = getAttribute(element, "pagx-d-path-id");
+    if (!pathAnimId.empty()) {
+      _animatedShapeLayers.insert(layer);
+      for (auto* content : layer->contents) {
+        if (content != nullptr && content->nodeType() == NodeType::Path) {
+          content->id = pathAnimId;
+          break;
+        }
+      }
+    }
     std::string rotationGroupId = getAttribute(element, "pagx-rotation-group");
+    if (!rotationGroupId.empty()) {
+      _animatedShapeLayers.insert(layer);
+    }
     float rotationOriginX = 0.0f;
     float rotationOriginY = 0.0f;
     if (!rotationGroupId.empty() &&
@@ -1136,6 +1168,25 @@ static bool IsUrlPaint(const std::string& paint) {
   return paint.rfind("url(", 0) == 0;
 }
 
+// Moves every Text owned by `group` (directly or through the per-run wrappers convertText builds
+// for mixed paints) by (dx, dy); the SVG <text transform> translation applies to the whole run.
+static void ShiftGroupTextPosition(Group* group, float dx, float dy) {
+  if (group == nullptr) {
+    return;
+  }
+  for (auto* child : group->elements) {
+    if (child == nullptr) {
+      continue;
+    }
+    if (child->nodeType() == NodeType::Text) {
+      static_cast<Text*>(child)->position.x += dx;
+      static_cast<Text*>(child)->position.y += dy;
+    } else if (child->nodeType() == NodeType::Group) {
+      ShiftGroupTextPosition(static_cast<Group*>(child), dx, dy);
+    }
+  }
+}
+
 Group* SVGParserContext::convertText(const std::shared_ptr<DOMNode>& element,
                                      const InheritedStyle& inheritedStyle) {
   auto group = _document->makeNode<Group>();
@@ -1378,6 +1429,22 @@ Group* SVGParserContext::convertText(const std::shared_ptr<DOMNode>& element,
   // Every run asking for "none" must stay unpainted; the element default would otherwise fill them.
   bool includeFill = uniformFill && groupFill.empty() && groupPaintRef.empty() && !allRunsNone;
   addFillStroke(element, group->elements, inheritedStyle, includeFill);
+  // A <text transform="..."> places its glyphs through a transform the PAGX Text position does not
+  // carry. The inline-SVG directive is converted to a Group whose children are positioned in the
+  // SVG user space, and the glyph converter above never applied it, so the text collapsed onto the
+  // origin. Shift the group's contents by the transform's translation, which is what translate()
+  // chains (the exporter's per-glyph placement) express. Non-translation transforms stay
+  // unapplied rather than guessing an unrotated glyph placement.
+  std::string transformAttr = getAttribute(element, "transform");
+  if (!transformAttr.empty() && !group->elements.empty()) {
+    Matrix transformMatrix = MatrixFromSVGTransform(transformAttr);
+    const bool pureTranslate =
+        std::abs(transformMatrix.a - 1.0f) < 1e-4f && std::abs(transformMatrix.b) < 1e-4f &&
+        std::abs(transformMatrix.c) < 1e-4f && std::abs(transformMatrix.d - 1.0f) < 1e-4f;
+    if (pureTranslate && (transformMatrix.tx != 0.0f || transformMatrix.ty != 0.0f)) {
+      ShiftGroupTextPosition(group, transformMatrix.tx, transformMatrix.ty);
+    }
+  }
   return group;
 }
 
