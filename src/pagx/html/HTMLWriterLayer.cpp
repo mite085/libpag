@@ -3344,15 +3344,23 @@ bool HTMLWriter::writeCollapsedInlineSvg(HTMLBuilder& out, const Layer* layer) {
   if (leaf == nullptr || wrapperCount == 0) {
     return false;
   }
-  // A single fill-only Rectangle/Ellipse is emitted as a plain CSS box by writeMergedBackgroundLayer
-  // (border-radius / background-color). Rewriting that draw into an SVG <path> here would make the
-  // same layer switch between CSS div and inline SVG on alternating round trips depending on
-  // whether an anonymous wrapper chain happens to sit above the leaf, so leave it to the CSS path.
+  // A layer whose whole content is one 100%-sized fill-only Rectangle/Ellipse is the shape
+  // writeMergedBackgroundLayer emits as a plain CSS box (border-radius / background-color).
+  // Collapsing it into an inline SVG <path> here would make the same layer alternate between the
+  // CSS div and the SVG form across round trips whenever an anonymous wrapper chain appears above
+  // it, so leave such leaves to the CSS path.
   if (leaf->contents.size() == 2 && leaf->contents[0] != nullptr &&
-      (leaf->contents[0]->nodeType() == NodeType::Rectangle ||
-       leaf->contents[0]->nodeType() == NodeType::Ellipse) &&
       leaf->contents[1] != nullptr && leaf->contents[1]->nodeType() == NodeType::Fill) {
-    return false;
+    const auto type = leaf->contents[0]->nodeType();
+    if (type == NodeType::Rectangle || type == NodeType::Ellipse) {
+      const auto* layoutNode = LayoutNode::AsLayoutNode(leaf->contents[0]);
+      if (layoutNode != nullptr && !std::isnan(layoutNode->percentWidth) &&
+          !std::isnan(layoutNode->percentHeight) &&
+          std::fabs(layoutNode->percentWidth - 100.0f) <= 0.01f &&
+          std::fabs(layoutNode->percentHeight - 100.0f) <= 0.01f) {
+        return false;
+      }
+    }
   }
   std::vector<PendingSVGDraw> draws = {};
   if (!collectCollapsedInlineSvgElements(leaf->contents, Matrix::Identity(), &draws) ||
