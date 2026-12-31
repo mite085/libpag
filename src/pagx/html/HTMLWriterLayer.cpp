@@ -2798,8 +2798,19 @@ HTMLWriter::LayerLayoutStyle HTMLWriter::buildLayerLayoutStyle(
     _ctx->childLayerOffsetY = -repeaterOffsetY;
     _ctx->savedChildLayerOffsetX = _ctx->childLayerOffsetX;
     _ctx->savedChildLayerOffsetY = _ctx->childLayerOffsetY;
-    if (!repeater && (result.isFlexContainer || !layer->contents.empty() ||
-                      layer->composition != nullptr || !layer->children.empty())) {
+    bool hasBlurStyle = false;
+    for (const auto* layerStyle : layer->styles) {
+      if (layerStyle != nullptr && layerStyle->nodeType() == NodeType::BackgroundBlurStyle) {
+        hasBlurStyle = true;
+        break;
+      }
+    }
+    // A style-only layer with a BackgroundBlurStyle paints a `position:inset:0;backdrop-filter`
+    // child div; without the layer's own size that div collapses to 0x0 and the snapshot drops the
+    // backdrop filter, so pin the layer bounds exactly like a layer with paint content.
+    if (!repeater &&
+        (result.isFlexContainer || !layer->contents.empty() || layer->composition != nullptr ||
+         !layer->children.empty() || hasBlurStyle)) {
       auto bounds = layer->layoutBounds();
       float outputWidth = bounds.width;
       float outputHeight = bounds.height;
@@ -2972,6 +2983,7 @@ void HTMLWriter::writeLayerContent(HTMLBuilder& out, const Layer* layer, LayerCo
       }
     }
   }
+
 
   for (auto* layerStyle : layer->styles) {
     if (layerStyle->nodeType() == NodeType::BackgroundBlurStyle &&
@@ -3303,6 +3315,27 @@ bool HTMLWriter::writeCollapsedInlineSvg(HTMLBuilder& out, const Layer* layer) {
   }
   if (leaf == nullptr || wrapperCount == 0) {
     return false;
+  }
+  // A layer whose whole content is one 100%-sized solid-filled Rectangle/Ellipse is the shape
+  // writeMergedBackgroundLayer emits as a plain CSS box (border-radius / background-color).
+  // Collapsing it into an inline SVG <path> here would make the same layer alternate between the
+  // CSS div and the SVG form across round trips whenever an anonymous wrapper chain appears above
+  // it, so leave such leaves to the CSS path. Gradient fills keep the SVG form (their CSS/gradient
+  // conversion belongs to the gradient code paths).
+  if (leaf->contents.size() == 2 && leaf->contents[0] != nullptr &&
+      leaf->contents[1] != nullptr && leaf->contents[1]->nodeType() == NodeType::Fill) {
+    const auto* fill = static_cast<const Fill*>(leaf->contents[1]);
+    const auto type = leaf->contents[0]->nodeType();
+    if ((type == NodeType::Rectangle || type == NodeType::Ellipse) && fill->color != nullptr &&
+        fill->color->nodeType() == NodeType::SolidColor) {
+      const auto* layoutNode = LayoutNode::AsLayoutNode(leaf->contents[0]);
+      if (layoutNode != nullptr && !std::isnan(layoutNode->percentWidth) &&
+          !std::isnan(layoutNode->percentHeight) &&
+          std::fabs(layoutNode->percentWidth - 100.0f) <= 0.01f &&
+          std::fabs(layoutNode->percentHeight - 100.0f) <= 0.01f) {
+        return false;
+      }
+    }
   }
   std::vector<PendingSVGDraw> draws = {};
   if (!collectCollapsedInlineSvgElements(leaf->contents, Matrix::Identity(), &draws) ||
