@@ -79,8 +79,11 @@ class HTMLLayerBuilder {
    *  `transform-origin` written onto `layer->anchor` instead of being baked into the pose. The pivot
    *  is resolved here through `ResolveElementAnchor`, whose size chain ends at this layer's final
    *  size, so it matches the pivot the keyframe path writes. */
-  void applyBoxTransform(Layer* layer, const HTMLBoxAttributes& box,
-                         const std::string& elementName);
+  void applyBoxTransform(Layer* layer, HTMLBoxAttributes& box, const std::string& elementName);
+
+  // Writes a `perspective` + `preserve-3d` box's camera onto the layer's own `perspective` slot
+  // (no camera wrapper layer); returns false when the box has no such camera.
+  bool applyPreserve3DPerspective(Layer* layer, HTMLBoxAttributes& box);
 
   /** Layer-level attributes that don't depend on background: opacity, blend mode, filter
    *  chain, overflow clip, data-* attributes. */

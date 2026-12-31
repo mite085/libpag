@@ -1041,6 +1041,15 @@ void HTMLParserContext::warnUnprojectedParentCamera(const std::shared_ptr<DOMNod
 
 void HTMLParserContext::forwardParentCamera(const HTMLBoxAttributes& box,
                                             HTMLInheritedStyle& childInherited) {
+  if (box.cameraOnLayer) {
+    // The camera already sits in this layer's own `perspective` slot (a `perspective` +
+    // `preserve-3d` box) and projects its children directly; wrapping them in another camera
+    // layer would project them twice and add a wrapper layer per round trip.
+    childInherited.parentCamera = {};
+    childInherited.parentWidthPx = box.widthPx;
+    childInherited.parentHeightPx = box.heightPx;
+    return;
+  }
   childInherited.parentCamera.distancePx = box.camera.distancePx;
   const bool hasCamera = box.camera.distancePx > 0.0f && std::isfinite(box.camera.localOrigin.x) &&
                          std::isfinite(box.camera.localOrigin.y);
@@ -1382,7 +1391,7 @@ static bool IsResourceOnlySvgWrapper(const std::shared_ptr<DOMNode>& element,
 }
 
 Layer* HTMLParserContext::convertContainer(const std::shared_ptr<DOMNode>& element,
-                                           const HTMLBoxAttributes& box,
+                                           HTMLBoxAttributes box,
                                            const HTMLInheritedStyle& inherited, int depth) {
   if (IsResourceOnlySvgWrapper(element, box)) {
     return nullptr;

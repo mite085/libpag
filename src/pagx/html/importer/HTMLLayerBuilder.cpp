@@ -755,9 +755,27 @@ void HTMLLayerBuilder::applyBackdropFilter(Layer* layer, const HTMLBoxAttributes
   }
 }
 
-void HTMLLayerBuilder::applyBoxTransform(Layer* layer, const HTMLBoxAttributes& box,
+// A `perspective` box that itself preserves 3D (`perspective` + `transform-style: preserve-3d`)
+// is PAGX's own `Layer.perspective` + `preserve3D` shape: the layer camera projects its children
+// inside the 3D context it starts. Keeping the camera on the layer avoids the camera wrapper layer
+// that would otherwise sit between the 3D parent and the box, which grows by a layer per round
+// trip. Returns true when the camera was written onto the layer.
+bool HTMLLayerBuilder::applyPreserve3DPerspective(Layer* layer, HTMLBoxAttributes& box) {
+  if (layer == nullptr || !box.camera.Has() || !box.preserve3D || !box.camera.HasOrigin()) {
+    return false;
+  }
+  layer->perspective = box.camera.distancePx;
+  layer->preserve3D = true;
+  box.cameraOnLayer = true;
+  return true;
+}
+
+void HTMLLayerBuilder::applyBoxTransform(Layer* layer, HTMLBoxAttributes& box,
                                          const std::string& elementName) {
   if (!box.transform.valid) {
+    // A box that only declares `perspective` + `preserve-3d` (no transform of its own) still
+    // needs the camera on its layer slot so its children are projected inside the 3D context.
+    applyPreserve3DPerspective(layer, box);
     return;
   }
   // The pivot uses the same size fallback chain as the keyframe path, with this layer's final size as
@@ -777,10 +795,14 @@ void HTMLLayerBuilder::applyBoxTransform(Layer* layer, const HTMLBoxAttributes& 
                       "> cannot be resolved against the box size; pivoting at the top-left "
                       "corner");
   }
+  // A `perspective` declared on the parent is normally carried by a wrapper layer and is not
+  // part of this pose. A `preserve-3d` box with its own `perspective` keeps the camera on the
+  // layer instead (see `applyPreserve3DPerspective`).
+  applyPreserve3DPerspective(layer, box);
+  Matrix3D pose = box.transform.pose;
   // `PlacePose` only classifies this element's own pose: whether it leaves the layer plane and whether
-  // the result is invertible. A `perspective` declared on the parent is carried by a wrapper layer and
-  // is not part of this pose.
-  const PosePlacement placement = PlacePose(box.transform.pose);
+  // the result is invertible.
+  const PosePlacement placement = PlacePose(pose);
   if (!placement.valid) {
     _diagnostics.warn("html: transform becomes non-invertible; ignored");
     return;

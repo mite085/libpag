@@ -92,7 +92,7 @@ class HTMLParserContext {
   // Container conversion (for <div>-like elements). Emits the standard "outer
   // background + inner padded container" double-layer when both background and
   // padding/layout are present.
-  Layer* convertContainer(const std::shared_ptr<DOMNode>& element, const HTMLBoxAttributes& box,
+  Layer* convertContainer(const std::shared_ptr<DOMNode>& element, HTMLBoxAttributes box,
                           const HTMLInheritedStyle& inherited, int depth);
 
   // Text leaf conversion (for <p>, <h1..6>, <span>, <a>). Thin forwarder to
