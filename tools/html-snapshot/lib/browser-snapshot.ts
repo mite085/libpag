@@ -61,6 +61,23 @@ const NAME_ANCHOR_ATTR = 'data-pagx-name-anchor';
 // See `isIntrinsicInlineContentWidth` and HTMLStyleCascade::computeBoxAttributes.
 const INTRINSIC_WIDTH_ATTR = 'data-pagx-intrinsic-width';
 
+// Round-trip text protocol markers (PAGX HTML exporter -> snapshot -> importer). The exporter
+// stamps `data-pagx-text*` on the semantic host of a WOFF2 PUA glyph run and
+// `data-pagx-text-part` on its sibling glyph spans; the snapshot has to carry them over onto
+// the emitted markup of the owning element (see applyPagxTextMarkers). Declared as plain
+// module-level constants and re-declared in PAYLOAD_CONSTANTS_SRC so the browser-scope
+// helpers resolve them in-page.
+const PAGX_TEXT_HOST_ATTRS = [
+  'data-pagx-text',
+  'data-pagx-font-family',
+  'data-pagx-font-style',
+  'data-pagx-letter-spacing',
+  'data-pagx-faux-bold',
+  'data-pagx-faux-italic',
+];
+const PAGX_TEXT_PART_ATTR = 'data-pagx-text-part';
+const PAGX_TEXT_NODE_ATTR = 'data-pagx-text-node';
+
 // Whitespace-collapse pattern that spares NBSP (U+00A0). Source pages run English-typography
 // pre-passes that glue short function words to their neighbours with NBSP (e.g. getflect.app's
 // `applyEnglishTypography` rewrites "to perform" / "But nowhere" into "to\u00a0perform" /
@@ -3041,6 +3058,19 @@ const BOUNDARY_SPACE = '\u00a0';
 //
 // The per-line stride (top-to-top) is line-height in both branches, so
 // consecutive spans tile cleanly without overlap.
+// A text node that is the direct content of an element carrying `data-pagx-text*`
+// markers: the element is emitted through `emitTextSpans` (not an inline-run leaf),
+// so the protocol is carried by the line span(s). The requested text is handed
+// back verbatim via `data-pagx-text-node` so the importer restores the semantic
+// text even when the browser did not lay out the PUA glyphs in this text node.
+function pagxTextNodeMarkers(textNode) {
+  const parent = textNode && textNode.parentElement;
+  if (!parent || typeof parent.getAttributeNames !== 'function') return '';
+  const parentMarkers = pagxTopLevelTextMarkers(parent);
+  if (!parentMarkers) return '';
+  return ` ${PAGX_TEXT_NODE_ATTR}="${escapeHtml(textNode.nodeValue || '')}"`;
+}
+
 function emitTextSpans(textNode, parentRect, computed, opts) {
   const preserve = boundarySpacePreservation(textNode, computed);
   const wm = String(computed.getPropertyValue('writing-mode') || '').trim().toLowerCase();
@@ -3079,7 +3109,8 @@ function emitTextSpans(textNode, parentRect, computed, opts) {
     const intrinsicWidth = intrinsicMode
       ? ` ${INTRINSIC_WIDTH_ATTR}="${intrinsicMode === true ? 'true' : escapeHtml(String(intrinsicMode))}"`
       : '';
-    out.push(`<span${intrinsicWidth} style="${withNowrap(base)}">${escapeHtml(transformed)}</span>`);
+    const nodeMarkers = pagxTextNodeMarkers(textNode);
+    out.push(`<span${intrinsicWidth}${nodeMarkers} style="${withNowrap(base)}">${escapeHtml(transformed)}</span>`);
   }
   return out;
 }
@@ -3646,8 +3677,7 @@ function renderBoxedReplaced(rect, left, top, computed, opts, inner, extraBoxSty
 // like ` data-id="hero" data-role="cover"` (leading space, ready to splice into a
 // tag) or an empty string. The snapshot pipeline's own bookkeeping attributes
 // (`data-snapshot-*` for inlined image sources / icon-svg ids / materialised-pseudo
-// markers, `data-pagx-*` for importer diagnostics) are internal plumbing and must
-// not leak into the output as user data.
+// markers) are internal plumbing and must not leak into the output as user data.
 function forwardDataAttrs(el) {
   if (!el || typeof el.getAttributeNames !== 'function') return '';
   let out = '';
@@ -3655,6 +3685,111 @@ function forwardDataAttrs(el) {
     if (name.indexOf('data-') !== 0) continue;
     if (name.indexOf('data-snapshot-') === 0 || name.indexOf('data-pagx-') === 0) continue;
     out += ` ${name}="${escapeHtml(el.getAttribute(name) || '')}"`;
+  }
+  return out;
+}
+
+// Returns the `data-pagx-*` round-trip markers of `el` (host semantics and part
+// markers) as a ready-to-splice attribute string at the top level of the element's
+// own markup. Markers of descendants stay on their own elements.
+function pagxTopLevelTextMarkers(el) {
+  if (!el || el.nodeType !== Node.ELEMENT_NODE || typeof el.getAttributeNames !== 'function') {
+    return '';
+  }
+  let out = '';
+  for (const name of el.getAttributeNames()) {
+    if (name.indexOf('data-pagx-') !== 0) continue;
+    if (name !== PAGX_TEXT_PART_ATTR && PAGX_TEXT_HOST_ATTRS.indexOf(name) === -1 &&
+        name !== 'data-pagx-intrinsic-width') {
+      continue;
+    }
+    out += ` ${name}="${escapeHtml(el.getAttribute(name) || '')}"`;
+  }
+  return out;
+}
+
+// Nested `data-pagx-text*` markers inside the markup produced for `el`: each is
+// spliced onto the opening tag of the emitted tag that corresponds to it (a text
+// leaf span, an inline-run span, ...) so the importer still sees the protocol on
+// the element that carried it.
+function pagxNestedTextMarkers(el) {
+  const out = [];
+  if (!el || el.nodeType !== Node.ELEMENT_NODE) return out;
+  for (const child of el.childNodes) {
+    if (child.nodeType !== Node.ELEMENT_NODE) continue;
+    const childAttrs = pagxTopLevelTextMarkers(child);
+    if (childAttrs) out.push({ el: child, attrs: childAttrs });
+    for (const nested of pagxNestedTextMarkers(child)) out.push(nested);
+  }
+  return out;
+}
+
+// Splices the `data-pagx-text*` markers of `el` and its element descendants into
+// the markup `html` that `render` produced for `el`. Every emitted opening tag is
+// visited in document order; a tag picks up the markers of the next descendant
+// that carried them. Elements that emit no box of their own (display: contents,
+// resource-only SVG) keep their markers in the queue for the next emitted tag so
+// the semantics are never dropped.
+function firstTagInsertPos(html) {
+  if (html.charCodeAt(0) !== 60) return -1;  // '<'
+  const m = /^<([a-zA-Z][\w:-]*)/.exec(html.slice(0, 64));
+  if (!m) return -1;
+  // `<svg>` might be the opening tag of a frozen inline SVG payload: append/insert right after
+  // the tag name is still inside the tag, so the first tag's position works for any tag.
+  return 1 + m[1].length;
+}
+
+// Appends the `data-pagx-*` text markers that belong to `el` itself (and the markers of
+// descendants that were emitted identically to it, e.g. an inline-run leaf whose text leaf carries
+// the marker) onto the first opening tag of `html`. Nested markers are spliced later by the
+// descendant's own `render()` call.
+function applyPagxTextMarkers(el, html) {
+  if (!html || !el || el.nodeType !== Node.ELEMENT_NODE) return html;
+  const own = pagxTopLevelTextMarkers(el);
+  if (!own) return html;
+  const pos = firstTagInsertPos(html);
+  if (pos === -1) return html;
+  const tail = html.slice(pos);
+  const gt = findTagEnd(tail);
+  if (gt === -1) return html;
+  const marker = pagxDedupAttrs(html.slice(0, pos + gt), own);
+  if (!marker) return html;
+  // Append before the closing `>` (or `/>`) so a `style` attribute on the tag stays intact.
+  return html.slice(0, pos + gt) + marker + html.slice(pos + gt);
+}
+
+// Returns the index of the `>` that closes the opening tag whose body starts at `tagBody`, or -1.
+function findTagEnd(html, from) {
+  const start = from === undefined ? 0 : from;
+  let quote = '';
+  for (let i = start; i < html.length; i++) {
+    const ch = html[i];
+    if (quote) {
+      if (ch === quote) quote = '';
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '>') {
+      return i;
+    }
+  }
+  return -1;
+}
+
+// Drops attributes from `attrs` (a ` name="value"` string) that the tag prefix `before` already
+// carries, so a marker is never emitted twice on one element.
+function pagxDedupAttrs(before, attrs) {
+  if (!attrs) return '';
+  const re = / ([A-Za-z_:][\w:.-]*)="/g;
+  let out = '';
+  let m;
+  while ((m = re.exec(attrs)) !== null) {
+    const name = m[1];
+    if (before.indexOf(' ' + name + '="') !== -1) continue;
+    const valueStart = m.index + m[0].length;
+    const close = attrs.indexOf('"', valueStart);
+    if (close === -1) break;
+    out += attrs.slice(m.index, close + 1);
+    re.lastIndex = close + 1;
   }
   return out;
 }
@@ -4340,7 +4475,7 @@ function renderInlineTextLeaf(el, parentRect, rect, left, top, computed, opts) {
   // phantom wrap when the natural advance crowds the wrapper width.
   const style = el.querySelector('br') ? boxStyle : withNowrap(boxStyle);
   const inner = emitInlineRunMarkup(el, computed);
-  return `<span style="${style}">${inner}${overlays}</span>`;
+  return `<span style="${style}"${pagxTopLevelTextMarkers(el)}>${inner}${overlays}</span>`;
 }
 
 // Pure-text leaf (no element children): emit one outer <div> carrying the
@@ -4772,7 +4907,8 @@ function renderContainer(el, parentRect, rect, left, top, computed, opts) {
     intrinsicWidth,
   });
   const overlays = borderOverlayHTML(computed, rect.width, rect.height).join('');
-  const intrinsicAttr = intrinsicWidth ? ` ${INTRINSIC_WIDTH_ATTR}="true"` : '';
+  const intrinsicAttr = (intrinsicWidth ? ` ${INTRINSIC_WIDTH_ATTR}="true"` : '') +
+      pagxTopLevelTextMarkers(el);
   // Wrapped inline box with element children (e.g. a `<mark>` containing nested
   // styling that spans multiple lines): paint the box visuals per line fragment
   // behind a transparent positioning wrapper, matching how the browser paints a
@@ -4908,6 +5044,10 @@ function applyLayerName(el, html, opts, precomputed) {
 // forwarding through the single entry point they all already call.
 function render(el, parentRect, opts, precomputed) {
   const computed = precomputed || getComputedStyle(el);
+  // A PAGX TextBox round-trip subtree is emitted before the generic transform/camera pipeline:
+  // the exporter already wrote the PAGX box geometry, and the subtree itself is the unit that
+  // has to survive. It returns its own markup (name/id markers folded in), and the enclosing
+  // ancestors treat it as a plain child box.
   // The camera is read before `renderElementBox` strips the inline transform: stripping also clears
   // `transform-origin`, which would reset `perspective-origin` to the box centre and hide a pivot
   // depth. Only the outermost call wraps — the `_strippedTransform` re-entry renders the pose itself
@@ -4915,8 +5055,10 @@ function render(el, parentRect, opts, precomputed) {
   const camera = opts && opts._strippedTransform ? null : staticCameraFor(computed);
   // Name the element's own box before the camera wrapper is added: an author `name` identifies the
   // layer that carries the content and the animation, not the structural camera layer above it.
-  const named = applyLayerName(el, renderElementBox(el, parentRect, opts, computed), opts, computed);
-  return withPerspectiveCamera(named, opts, computed, camera, el);
+  const boxed = applyPagxTextMarkers(el, renderElementBox(el, parentRect, opts, computed));
+  const named = applyLayerName(el, boxed, opts, computed);
+  const framed = withPerspectiveCamera(named, opts, computed, camera, el);
+  return framed;
 }
 
 // Camera carried by the element's own static transform (`transform: perspective(<d>) ...`), read
@@ -5631,6 +5773,26 @@ function snapshotMainImpl(opts) {
     styleBlock += animKeyframesText.trim();
   }
 
+  // Keep the page's `@font-face` rules so the importer can read the WOFF2 fonts the exporter
+  // wrote next to the HTML and rebuild the glyph outlines of a WOFF2/PUA text group. `cssText`
+  // carries the relative `url(...)` verbatim (same directory base as the source HTML).
+  if (document.styleSheets) {
+    for (const sheet of document.styleSheets) {
+      let rules = null;
+      try {
+        rules = sheet.cssRules;
+      } catch (_) {
+        continue;
+      }
+      if (!rules) continue;
+      for (const rule of rules) {
+        if (rule && typeof rule.cssText === 'string' && rule.cssText.indexOf('@font-face') === 0) {
+          styleBlock += '\n' + rule.cssText;
+        }
+      }
+    }
+  }
+
   // Flush the synthesized geometric-clip-path `<clipPath>` defs into a single
   // hidden `<svg>` at the top of <body>. `display:none` keeps it out of the
   // browser preview render, but the pagx importer's `collectSharedDefs` still
@@ -5696,6 +5858,12 @@ const BOUNDARY_SPACE = '\\u00a0';
 const NAME_ANCHOR_ATTR = '${NAME_ANCHOR_ATTR}';
 
 const INTRINSIC_WIDTH_ATTR = '${INTRINSIC_WIDTH_ATTR}';
+
+const PAGX_TEXT_HOST_ATTRS = ${JSON.stringify(PAGX_TEXT_HOST_ATTRS)};
+
+const PAGX_TEXT_PART_ATTR = '${PAGX_TEXT_PART_ATTR}';
+
+const PAGX_TEXT_NODE_ATTR = '${PAGX_TEXT_NODE_ATTR}';
 
 // Browser-scope twin of the module-level COLLAPSIBLE_WS (whitespace collapse
 // that spares NBSP; see the module-level declaration for the rationale). The
@@ -5952,6 +6120,13 @@ const HELPER_FNS = [
   renderInlineIconSvg,
   renderBoxedReplaced,
   forwardDataAttrs,
+  pagxTopLevelTextMarkers,
+  pagxNestedTextMarkers,
+  firstTagInsertPos,
+  applyPagxTextMarkers,
+  findTagEnd,
+  pagxDedupAttrs,
+  pagxTextNodeMarkers,
   renderImg,
   renderCanvas,
   renderTextInput,
@@ -7146,6 +7321,10 @@ export {
   pagxClipPathInnerMarkup,
   dashedBorderSideSvg,
   forwardDataAttrs,
+  pagxTopLevelTextMarkers,
+  pagxNestedTextMarkers,
+  applyPagxTextMarkers,
+  pagxTextNodeMarkers,
   applyLayerName,
   normalizeBackgroundImage,
   canForwardFlexGrow,

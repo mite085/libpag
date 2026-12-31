@@ -1241,6 +1241,9 @@ void HTMLWriter::renderTextBoxWithSpans(HTMLBuilder& out, const TextBox* tb) {
                  !std::isnan(tb->percentWidth);
   bool layoutH = !std::isnan(tb->height) || (!std::isnan(tb->top) && !std::isnan(tb->bottom)) ||
                  !std::isnan(tb->percentHeight);
+  // Vertical boxes rely on an authored wrap-axis height to break columns; a height that only
+  // came from measurement (percentHeight of an auto-sized parent) is not a wrap boundary.
+  bool wordWrapVertical = tb->wordWrap && (tb->writingMode != WritingMode::Vertical || layoutH);
   float tbW = tbBounds.width;
   float tbH = tbBounds.height;
   float tbLeft = tbPos.x;
@@ -1346,6 +1349,13 @@ void HTMLWriter::renderTextBoxWithSpans(HTMLBuilder& out, const TextBox* tb) {
     if (!textStyle.empty()) textStyle += ';';
     textStyle += "word-wrap:break-word";
   } else if (tb->writingMode != WritingMode::Vertical) {
+    if (!textStyle.empty()) textStyle += ';';
+    textStyle += "white-space:nowrap";
+  } else if (!wordWrapVertical) {
+    // A vertical TextBox whose wrap axis is not constrained keeps a single column: the
+    // exporter used to leave Chromium's wrapping active there, so the browser broke the
+    // run into extra columns whenever the measured box height was a few pixels short and
+    // the snapshot flattened every column into a separate text layer.
     if (!textStyle.empty()) textStyle += ';';
     textStyle += "white-space:nowrap";
   }

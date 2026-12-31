@@ -255,10 +255,16 @@ void StyleSheetCollectorPass::apply(const std::shared_ptr<DOMNode>& root,
     child = next;
   }
   std::vector<CssKeyframesRule> keyframesRules;
+  std::vector<CssFontFaceRule> fontFaceRules;
   if (!concatenated.empty()) {
     std::vector<std::string> droppedAt;
     auto rules = TokenizeStyleSheet(concatenated, droppedAt, keyframesRules);
+    ParseFontFaceRules(concatenated, fontFaceRules);
     for (auto& dropped : droppedAt) {
+      // `@font-face` is handled separately (it only documents where a WOFF2 font lives).
+      if (ToLower(Trim(dropped)).compare(0, 11, "@font-face") == 0) {
+        continue;
+      }
       ctx.warn("subset:unsupported-at-rule",
                "html: at-rule '" + dropped + "' dropped (not in subset)", nullptr);
     }
@@ -311,12 +317,18 @@ void StyleSheetCollectorPass::apply(const std::shared_ptr<DOMNode>& root,
   // importer relies on this preserved block to map them onto PAGX animations (see
   // `spec/html_subset.md` §13). Skipped when the original `<style>` was preserved verbatim
   // (`preserveStyleBlock`), since the keyframes already survive there.
-  if (!keyframesRules.empty() && !ctx.options().preserveStyleBlock) {
+  if ((!keyframesRules.empty() || !fontFaceRules.empty()) &&
+      !ctx.options().preserveStyleBlock) {
     auto styleNode = std::make_shared<DOMNode>();
     styleNode->name = "style";
     styleNode->type = DOMNodeType::Element;
     auto textNode = std::make_shared<DOMNode>();
-    textNode->name = SerializeKeyframes(keyframesRules);
+    std::string styleText = SerializeKeyframes(keyframesRules);
+    for (const auto& face : fontFaceRules) {
+      styleText += "@font-face{font-family:'" + face.family + "';src:url('" + face.srcUrl +
+                   "') format('woff2')}\n";
+    }
+    textNode->name = styleText;
     textNode->type = DOMNodeType::Text;
     styleNode->firstChild = textNode;
     // Append as the last child of <head>.
