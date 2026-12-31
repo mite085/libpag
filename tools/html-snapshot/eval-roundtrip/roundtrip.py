@@ -590,17 +590,9 @@ def evaluate_expectations(entry, generations):
     return checks
 
 
-def print_report(report):
-    structure = report["structure"]
-    effect = report["effect"]
-    tags = [
-        f"H{transition['from_round']}→H{transition['to_round']}={transition['tier']}"
-        for transition in structure["transitions"]
-    ]
-    tags.append(effect["static"]["label"])
-    if effect.get("animation"):
-        tags.append(effect["animation"]["label"])
-    print(f"== {report['seed']} == [{report.get('family', '')}] " + " ".join(tags))
+def print_progress(index, total, entry):
+    name = entry.get("file") or entry.get("id", "?")
+    print(f"[{index}/{total}] {name}", flush=True)
 
 
 def parse_args(argv=None):
@@ -662,26 +654,41 @@ def main(argv=None) -> int:
     reports = []
     failures = []
     started = time.time()
+    total = len(entries)
     if args.concurrency <= 1:
-        for entry in entries:
+        for index, entry in enumerate(entries, 1):
+            print_progress(index, total, entry)
             try:
                 report = measure_seed(entry, args)
-                print_report(report)
                 reports.append(report)
             except Exception as error:  # noqa: BLE001
-                print(f"== {entry['id']} == FAILED: {error}", file=sys.stderr)
+                print(
+                    f"[{index}/{total}] FAILED: {entry['id']}: {error}",
+                    file=sys.stderr,
+                    flush=True,
+                )
                 failures.append({"seed": entry["id"], "error": str(error)})
     else:
+        def measure_with_progress(index, entry):
+            print_progress(index, total, entry)
+            return measure_seed(entry, args)
+
         with concurrent.futures.ThreadPoolExecutor(max_workers=args.concurrency) as pool:
-            futures = {pool.submit(measure_seed, entry, args): entry for entry in entries}
+            futures = {
+                pool.submit(measure_with_progress, index, entry): (index, entry)
+                for index, entry in enumerate(entries, 1)
+            }
             for future in concurrent.futures.as_completed(futures):
-                entry = futures[future]
+                index, entry = futures[future]
                 try:
                     report = future.result()
-                    print_report(report)
                     reports.append(report)
                 except Exception as error:  # noqa: BLE001
-                    print(f"== {entry['id']} == FAILED: {error}", file=sys.stderr)
+                    print(
+                        f"[{index}/{total}] FAILED: {entry['id']}: {error}",
+                        file=sys.stderr,
+                        flush=True,
+                    )
                     failures.append({"seed": entry["id"], "error": str(error)})
     reports.sort(key=lambda r: r["seed"])
     meta = {
