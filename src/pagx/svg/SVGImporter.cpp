@@ -29,6 +29,7 @@
 #include "pagx/nodes/Channel.h"
 #include "pagx/nodes/Image.h"
 #include "pagx/nodes/SolidColor.h"
+#include "pagx/nodes/TrimPath.h"
 #include "pagx/svg/SVGBlendMode.h"
 #include "pagx/svg/SVGCssRules.h"
 #include "pagx/svg/SVGFilterParser.h"
@@ -245,6 +246,13 @@ std::shared_ptr<PAGXDocument> SVGParserContext::parseDOM(const std::shared_ptr<X
 
   // Merge adjacent layers with the same geometry (optimize Fill + Stroke into one Layer).
   mergeAdjacentLayers(convertedLayers);
+
+  // The HTML exporter encodes each shape of a TrimPath as its own `<path>` tagged with the trim
+  // group it belongs to. A Continuous trim measures the shapes as one cumulative path, so
+  // restoring one TrimPath per shape would turn it into a per-shape Separate trim and shorten
+  // every stroke. Fold the consecutive shape layers that share a trim group back into a single
+  // Layer whose contents are the shapes plus one shared TrimPath.
+  mergeTrimmedShapeLayers(convertedLayers);
 
   // Mask reference layers were kept invisible for the merge pass above; restore visible for
   // downstream consumers once merging is done.
@@ -2251,11 +2259,12 @@ void SVGParserContext::addFillStroke(const std::shared_ptr<DOMNode>& element,
       strokeNode->miterLimit = strtof(strokeMiterlimit.c_str(), nullptr);
     }
 
+    TrimMarker trimMarker = readTrimMarker(element);
     std::string dashArray = getAttribute(element, "stroke-dasharray");
     if (dashArray.empty()) {
       dashArray = inheritedStyle.strokeDasharray;
     }
-    if (!dashArray.empty() && dashArray != "none") {
+    if (!trimMarker.present && !dashArray.empty() && dashArray != "none") {
       // Parse dash array values, which may contain units (e.g., "2px,2px" or "2,2").
       // Use parseLength to handle both numeric values and values with units.
       std::string token;
@@ -2272,12 +2281,14 @@ void SVGParserContext::addFillStroke(const std::shared_ptr<DOMNode>& element,
       }
     }
 
-    std::string dashOffset = getAttribute(element, "stroke-dashoffset");
-    if (dashOffset.empty()) {
-      dashOffset = inheritedStyle.strokeDashoffset;
-    }
-    if (!dashOffset.empty()) {
-      strokeNode->dashOffset = parseLength(dashOffset, _viewBoxWidth);
+    if (!trimMarker.present) {
+      std::string dashOffset = getAttribute(element, "stroke-dashoffset");
+      if (dashOffset.empty()) {
+        dashOffset = inheritedStyle.strokeDashoffset;
+      }
+      if (!dashOffset.empty()) {
+        strokeNode->dashOffset = parseLength(dashOffset, _viewBoxWidth);
+      }
     }
 
     // SVG `pathLength` lets the author normalise the path to a chosen total length, so
@@ -2285,8 +2296,12 @@ void SVGParserContext::addFillStroke(const std::shared_ptr<DOMNode>& element,
     // (e.g. HTMLExporter emits `pathLength="1"` with fractional dashes to encode a trim path).
     // Scale the dash values back into user units by the real-to-author length ratio; without
     // this the fractional dashes are treated as absolute pixels and collapse into a solid line.
+    //
+    // The `data-pagx-trim*` marker is the HTML exporter's promise that this stroke's dash pattern
+    // is a TrimPath window rather than an authored dash. That case rebuilds a real TrimPath
+    // element below and must not be scaled into absolute pixel dashes first.
     std::string pathLengthStr = getAttribute(element, "pathLength");
-    if (!strokeNode->dashes.empty() && !pathLengthStr.empty()) {
+    if (!trimMarker.present && !strokeNode->dashes.empty() && !pathLengthStr.empty()) {
       float authorLength = strtof(pathLengthStr.c_str(), nullptr);
       if (authorLength > 0.0f) {
         float realLength = computePathTotalLength(element);
@@ -2343,8 +2358,52 @@ void SVGParserContext::addFillStroke(const std::shared_ptr<DOMNode>& element,
       }
     }
 
+    if (trimMarker.present) {
+      // The PAGX static writer treats a TrimPath written after its painters as ignored, so the
+      // rebuilt modifier has to sit between the shape and the stroke it trims.
+      auto* trimNode = buildTrimPathFromMarker(trimMarker);
+      if (trimNode != nullptr) {
+        contents.push_back(trimNode);
+      }
+    }
     contents.push_back(strokeNode);
   }
+}
+
+SVGParserContext::TrimMarker SVGParserContext::readTrimMarker(
+    const std::shared_ptr<DOMNode>& element) {
+  TrimMarker marker = {};
+  if (getAttribute(element, "data-pagx-trim") != "1") {
+    return marker;
+  }
+  marker.present = true;
+  const std::string startStr = getAttribute(element, "data-pagx-trim-start");
+  const std::string endStr = getAttribute(element, "data-pagx-trim-end");
+  const std::string offsetStr = getAttribute(element, "data-pagx-trim-offset");
+  if (!startStr.empty()) {
+    marker.start = strtof(startStr.c_str(), nullptr);
+  }
+  if (!endStr.empty()) {
+    marker.end = strtof(endStr.c_str(), nullptr);
+  }
+  if (!offsetStr.empty()) {
+    marker.offset = strtof(offsetStr.c_str(), nullptr);
+  }
+  marker.continuous = getAttribute(element, "data-pagx-trim-type") == "continuous";
+  const std::string groupStr = getAttribute(element, "data-pagx-trim-group");
+  if (!groupStr.empty()) {
+    marker.group = static_cast<size_t>(strtoull(groupStr.c_str(), nullptr, 10));
+  }
+  return marker;
+}
+
+TrimPath* SVGParserContext::buildTrimPathFromMarker(const TrimMarker& marker) {
+  auto* trim = _document->makeNode<TrimPath>();
+  trim->start = marker.start;
+  trim->end = marker.end;
+  trim->offset = marker.offset;
+  trim->type = marker.continuous ? TrimType::Continuous : TrimType::Separate;
+  return trim;
 }
 // Text box estimation for objectBoundingBox paints: no font metrics are available at import time,
 // so a glyph contributes about one em when it is full-width (CJK) and 0.6 em otherwise. Only the
@@ -3453,6 +3512,201 @@ void SVGParserContext::mergeAdjacentLayers(std::vector<Layer*>& layers) {
     i++;
   }
 
+  layers = std::move(merged);
+}
+
+namespace {
+
+// Whether two strokes paint identically, so one of them can stand in for all shapes of a
+// recombined continuous-trim group. Gradients are compared by value (the exporter clones the
+// gradient definition once per trimmed path even when the authored stroke was shared).
+bool ColorSourceEquivalent(const ColorSource* a, const ColorSource* b) {
+  if (a == b) {
+    return true;
+  }
+  if (a == nullptr || b == nullptr || a->nodeType() != b->nodeType()) {
+    return false;
+  }
+  if (a->nodeType() == NodeType::SolidColor) {
+    const auto* ca = static_cast<const SolidColor*>(a);
+    const auto* cb = static_cast<const SolidColor*>(b);
+    return ca->color == cb->color;
+  }
+  if (a->nodeType() == NodeType::LinearGradient) {
+    const auto* ga = static_cast<const LinearGradient*>(a);
+    const auto* gb = static_cast<const LinearGradient*>(b);
+    if (ga->startPoint.x != gb->startPoint.x || ga->startPoint.y != gb->startPoint.y ||
+        ga->endPoint.x != gb->endPoint.x || ga->endPoint.y != gb->endPoint.y ||
+        ga->fitsToGeometry != gb->fitsToGeometry ||
+        ga->colorStops.size() != gb->colorStops.size()) {
+      return false;
+    }
+    if (!(ga->matrix == gb->matrix)) {
+      return false;
+    }
+    for (size_t i = 0; i < ga->colorStops.size(); i++) {
+      const auto* sa = ga->colorStops[i];
+      const auto* sb = gb->colorStops[i];
+      if (sa == nullptr || sb == nullptr || sa->offset != sb->offset || sa->color != sb->color) {
+        return false;
+      }
+    }
+    return true;
+  }
+  return false;
+}
+
+bool AreStrokePaintersEquivalent(const Stroke* a, const Stroke* b) {
+  if (a == nullptr || b == nullptr) {
+    return false;
+  }
+  if (a->width != b->width || a->alpha != b->alpha || a->blendMode != b->blendMode ||
+      a->cap != b->cap || a->join != b->join || a->miterLimit != b->miterLimit ||
+      a->dashes != b->dashes || a->dashOffset != b->dashOffset ||
+      a->dashAdaptive != b->dashAdaptive || a->align != b->align || a->placement != b->placement) {
+    return false;
+  }
+  return ColorSourceEquivalent(a->color, b->color);
+}
+
+// Returns the trim group ordinal a shape layer was exported from, or 0 when the layer is not part
+// of a trim group. The HTML exporter writes `data-pagx-trim-group` on every trimmed shape (both
+// continuous and separate mode), which the importer stores in customData.
+size_t TrimGroupOf(const Layer* layer) {
+  if (layer == nullptr || !layer->visible || layer->children.size() != 0 ||
+      layer->mask != nullptr || !layer->matrix.isIdentity() || layer->alpha != 1.0f) {
+    return 0;
+  }
+  bool trimmed = false;
+  for (auto* element : layer->contents) {
+    if (element == nullptr) {
+      return 0;
+    }
+    if (element->nodeType() == NodeType::TrimPath) {
+      trimmed = true;
+      break;
+    }
+  }
+  if (!trimmed) {
+    return 0;
+  }
+  auto it = layer->customData.find("pagx-trim-group");
+  if (it == layer->customData.end() || it->second.empty()) {
+    return 0;
+  }
+  return static_cast<size_t>(strtoull(it->second.c_str(), nullptr, 10));
+}
+
+}  // namespace
+
+void SVGParserContext::mergeTrimmedShapeLayers(std::vector<Layer*>& layers) {
+  if (layers.size() < 2) {
+    return;
+  }
+  std::vector<Layer*> merged;
+  size_t i = 0;
+  while (i < layers.size()) {
+    size_t group = TrimGroupOf(layers[i]);
+    if (group == 0) {
+      merged.push_back(layers[i]);
+      i++;
+      continue;
+    }
+    // Collect the run of sibling shape layers exported from the same continuous trim group.
+    size_t end = i + 1;
+    while (end < layers.size() && TrimGroupOf(layers[end]) == group) {
+      ++end;
+    }
+    if (end - i < 2) {
+      merged.push_back(layers[i]);
+      i++;
+      continue;
+    }
+    auto* combined = _document->makeNode<Layer>();
+    combined->matrix = layers[i]->matrix;
+    combined->alpha = layers[i]->alpha;
+    combined->sourceLine = layers[i]->sourceLine;
+    combined->endLine = layers[end - 1]->endLine;
+    // Lay the shapes out like the authored Group the HTML exporter split: every geometry first,
+    // then the shared TrimPath, then one shared Stroke. A stroke is shared only when all shapes
+    // carry an equivalent one; otherwise keep each shape's own painter right after it and drop the
+    // continuous group (the shapes are still together, which is the important part).
+    std::vector<Element*> geometries = {};
+    std::vector<Element*> fills = {};
+    std::vector<Element*> strokes = {};
+    TrimPath* sharedTrim = nullptr;
+    for (size_t k = i; k < end; k++) {
+      for (auto* element : layers[k]->contents) {
+        if (element == nullptr) {
+          continue;
+        }
+        auto type = element->nodeType();
+        if (type == NodeType::TrimPath) {
+          if (sharedTrim == nullptr) {
+            sharedTrim = static_cast<TrimPath*>(element);
+          }
+        } else if (type == NodeType::Fill) {
+          fills.push_back(element);
+        } else if (type == NodeType::Stroke) {
+          strokes.push_back(element);
+        } else {
+          geometries.push_back(element);
+        }
+      }
+    }
+    bool canShareStroke = strokes.size() == geometries.size() && !strokes.empty();
+    // Shapes the trim window leaves outside are emitted with `stroke-opacity:0` purely so their
+    // geometry contributes to the continuous length. Their transparent stroke must not veto the
+    // shared painter, and the visible shape's stroke is the one that survives.
+    std::vector<const Stroke*> visibleStrokes = {};
+    for (size_t k = i; k < end; k++) {
+      auto hiddenIt = layers[k]->customData.find("pagx-trim-hidden");
+      if (hiddenIt != layers[k]->customData.end() && !hiddenIt->second.empty()) {
+        continue;
+      }
+      for (auto* element : layers[k]->contents) {
+        if (element != nullptr && element->nodeType() == NodeType::Stroke) {
+          visibleStrokes.push_back(static_cast<const Stroke*>(element));
+        }
+      }
+    }
+    if (visibleStrokes.empty()) {
+      canShareStroke = false;
+    } else {
+      for (size_t k = 1; canShareStroke && k < visibleStrokes.size(); k++) {
+        canShareStroke = AreStrokePaintersEquivalent(visibleStrokes[0], visibleStrokes[k]);
+      }
+    }
+    const bool continuous = sharedTrim != nullptr && sharedTrim->type == TrimType::Continuous;
+    if (continuous && !canShareStroke) {
+      // A continuous trim assumes one painter over the whole shape sequence; without an equivalent
+      // shared stroke the shapes cannot be recombined, so keep them split (they still trim, as
+      // per-shape runs of the original group they came from).
+      merged.push_back(layers[i]);
+      i++;
+      continue;
+    }
+    for (auto* geo : geometries) {
+      combined->contents.push_back(geo);
+    }
+    for (auto* fill : fills) {
+      combined->contents.push_back(fill);
+    }
+    if (sharedTrim != nullptr) {
+      combined->contents.push_back(sharedTrim);
+    }
+    if (canShareStroke && !visibleStrokes.empty()) {
+      // The shared stroke repaints the trimmable shapes; the transparent placeholder strokes that
+      // carried per-shape geometry are dropped.
+      combined->contents.push_back(const_cast<Stroke*>(visibleStrokes[0]));
+    } else {
+      for (auto* stroke : strokes) {
+        combined->contents.push_back(stroke);
+      }
+    }
+    merged.push_back(combined);
+    i = end;
+  }
   layers = std::move(merged);
 }
 void SVGParserContext::collectAllIds(const std::shared_ptr<DOMNode>& node) {

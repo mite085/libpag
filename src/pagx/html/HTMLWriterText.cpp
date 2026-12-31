@@ -2370,6 +2370,46 @@ void HTMLWriter::applyTrimAttrs(HTMLBuilder& builder, const TrimPath* trim) {
                                             CssFloatToString(seg2) + " 0");
     builder.addAttr("stroke-dashoffset", CssFloatToString(-s));
   }
+  if (!animatedEnd) {
+    applyTrimMarker(builder, trim, 0, 1);
+  }
+}
+
+size_t HTMLWriter::trimGroupOrdinal(const TrimPath* trim) {
+  if (_ctx == nullptr || trim == nullptr) {
+    return 0;
+  }
+  auto it = _ctx->trimGroupOrdinals.find(trim);
+  if (it != _ctx->trimGroupOrdinals.end()) {
+    return it->second;
+  }
+  size_t ordinal = ++_ctx->trimGroupSerial;
+  _ctx->trimGroupOrdinals.emplace(trim, ordinal);
+  return ordinal;
+}
+
+void HTMLWriter::applyTrimMarker(HTMLBuilder& builder, const TrimPath* trim, size_t geoIndex,
+                                 size_t geoCount, bool hidden) {
+  if (trim == nullptr) {
+    return;
+  }
+  // Decimal-free window strings: `start,end,offset` in authored units, so the importer rebuilds
+  // the TrimPath exactly without re-deriving radians from the dash fractions.
+  builder.addAttr("data-pagx-trim", "1");
+  builder.addAttr("data-pagx-trim-group", std::to_string(trimGroupOrdinal(trim)));
+  builder.addAttr("data-pagx-trim-start", CssFloatToString(trim->start));
+  builder.addAttr("data-pagx-trim-end", CssFloatToString(trim->end));
+  if (!FloatNearlyZero(trim->offset)) {
+    builder.addAttr("data-pagx-trim-offset", CssFloatToString(trim->offset));
+  }
+  if (trim->type == TrimType::Continuous) {
+    builder.addAttr("data-pagx-trim-type", "continuous");
+    builder.addAttr("data-pagx-trim-index", std::to_string(geoIndex));
+    builder.addAttr("data-pagx-trim-count", std::to_string(geoCount));
+    if (hidden) {
+      builder.addAttr("data-pagx-trim-hidden", "1");
+    }
+  }
 }
 
 float HTMLWriter::computeGeoPathLength(const GeoInfo& geo) {
@@ -2463,6 +2503,7 @@ void HTMLWriter::applyTrimAttrsContinuous(HTMLBuilder& builder, const TrimPath* 
   float shapeEnd = shapeStart + shapeLength;
   if (shapeLength <= 0.0f) {
     builder.addAttr("stroke-dasharray", "0 1");
+    applyTrimMarker(builder, trim, geoIndex, pathLengths.size(), true);
     return;
   }
 
@@ -2509,6 +2550,7 @@ void HTMLWriter::applyTrimAttrsContinuous(HTMLBuilder& builder, const TrimPath* 
 
   if (!hasSegment) {
     builder.addAttr("stroke-dasharray", "0 1");
+    applyTrimMarker(builder, trim, geoIndex, pathLengths.size(), true);
     return;
   }
 
@@ -2525,6 +2567,7 @@ void HTMLWriter::applyTrimAttrsContinuous(HTMLBuilder& builder, const TrimPath* 
     builder.addAttr("stroke-dasharray", CssFloatToString(seg2) + " " + CssFloatToString(gap) + " " +
                                             CssFloatToString(seg1));
   }
+  applyTrimMarker(builder, trim, geoIndex, pathLengths.size());
 }
 
 //==============================================================================

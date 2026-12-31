@@ -46,6 +46,7 @@
 #include "pagx/nodes/Text.h"
 #include "pagx/nodes/TextBox.h"
 #include "pagx/nodes/TextPath.h"
+#include "pagx/nodes/TrimPath.h"
 #include "pagx/svg/SMILAnimationParser.h"
 #include "pagx/xml/XMLDOM.h"
 
@@ -188,6 +189,23 @@ class SVGParserContext {
   void addFillStroke(const std::shared_ptr<DOMNode>& element, std::vector<Element*>& contents,
                      const InheritedStyle& inheritedStyle, bool includeFill = true);
 
+  // The HTML exporter encodes a static PAGX TrimPath as `pathLength="1"` plus a fractional
+  // `stroke-dasharray` and tags the trimmed tag with `data-pagx-trim*`. Without the tag an SVG
+  // importer can only bake that fractional window into absolute pixel dashes, which loses the trim
+  // semantics after one round trip. `readTrimMarker` parses those attributes and
+  // `buildTrimPathFromMarker` rebuilds the real TrimPath element (the static writer only honours a
+  // TrimPath that precedes the painter it trims); the stroke then keeps no dashes.
+  struct TrimMarker {
+    bool present = false;
+    float start = 0.0f;
+    float end = 1.0f;
+    float offset = 0.0f;
+    bool continuous = false;
+    size_t group = 0;
+  };
+  TrimMarker readTrimMarker(const std::shared_ptr<DOMNode>& element);
+  TrimPath* buildTrimPathFromMarker(const TrimMarker& marker);
+
   Rect getShapeBounds(const std::shared_ptr<DOMNode>& element);
 
   // Returns the total geometric length of the element's outline by building its tgfx::Path and
@@ -250,6 +268,11 @@ class SVGParserContext {
   // Merge adjacent layers that have the same shape geometry.
   // This optimizes the output by combining Fill and Stroke for identical shapes into one Layer.
   void mergeAdjacentLayers(std::vector<Layer*>& layers);
+
+  // Fold consecutive shape layers that belong to the same `data-pagx-trim-group` back into one
+  // Layer, sharing the single TrimPath they were exported from. Restoring one TrimPath per shape
+  // would turn a Continuous trim into a per-shape (Separate) trim and shorten every stroke.
+  void mergeTrimmedShapeLayers(std::vector<Layer*>& layers);
 
   // Collect all IDs from the SVG document to avoid conflicts when generating new IDs.
   void collectAllIds(const std::shared_ptr<DOMNode>& node);
