@@ -3199,18 +3199,19 @@ bool HTMLWriter::collectCollapsedInlineSvgElements(const std::vector<Element*>& 
     const auto type = element->nodeType();
     if (type == NodeType::Rectangle || type == NodeType::Ellipse || type == NodeType::Path ||
         type == NodeType::Polystar) {
-      std::string svgPath;
-      if (transform.isIdentity() && type == NodeType::Rectangle) {
-        svgPath = RectToPathData(static_cast<const Rectangle*>(element));
-      } else {
-        PathData pathData = PathDataFromSVGString("");
-        GeoToPathData(element, type, pathData);
-        if (pathData.isEmpty()) {
-          return false;
-        }
-        svgPath = transform.isIdentity() ? PathDataToSVGString(pathData)
-                                         : TransformPathDataToSVG(pathData, transform);
+      if (transform.isIdentity() && (type == NodeType::Rectangle || type == NodeType::Ellipse)) {
+        // An untransformed primitive keeps its native SVG element and element bounds; trimming,
+        // dashing and animation conversion happen in emitSVGContent exactly as on the normal path.
+        geos.push_back({type, element, {}, nullptr, true});
+        continue;
       }
+      PathData pathData = PathDataFromSVGString("");
+      GeoToPathData(element, type, pathData);
+      if (pathData.isEmpty()) {
+        return false;
+      }
+      std::string svgPath = transform.isIdentity() ? PathDataToSVGString(pathData)
+                                                   : TransformPathDataToSVG(pathData, transform);
       if (svgPath.empty()) {
         return false;
       }
@@ -3232,7 +3233,28 @@ bool HTMLWriter::collectCollapsedInlineSvgElements(const std::vector<Element*>& 
         stroke = static_cast<const Stroke*>(elements[i + 1]);
         ++i;
       }
-      draws->push_back({geos, fill, stroke, 1.0f, trim});
+      auto drawGeos = geos;
+      if (stroke == nullptr) {
+        // Fill-only draws keep the previous path collection: solid background wrapper chains are
+        // owned by the CSS div / background merge paths, not by native SVG primitives.
+        for (auto& g : drawGeos) {
+          if (!g.identityGroupGeometry) {
+            continue;
+          }
+          if (g.type == NodeType::Rectangle) {
+            g.modifiedPathData = RectToPathData(static_cast<const Rectangle*>(g.element));
+          } else {
+            PathData pathData = PathDataFromSVGString("");
+            GeoToPathData(g.element, g.type, pathData);
+            if (pathData.isEmpty()) {
+              return false;
+            }
+            g.modifiedPathData = PathDataToSVGString(pathData);
+          }
+          g.identityGroupGeometry = false;
+        }
+      }
+      draws->push_back({drawGeos, fill, stroke, 1.0f, trim});
       continue;
     }
     if (type == NodeType::Stroke) {
