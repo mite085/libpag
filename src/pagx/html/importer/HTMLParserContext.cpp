@@ -1742,9 +1742,20 @@ bool HTMLParserContext::canCollapseTextWrapper(const std::shared_ptr<DOMNode>& e
     return false;
   }
   if (childBox.absolute) {
-    if ((!std::isnan(childBox.leftPx) && std::fabs(childBox.leftPx) > 0.5f) ||
-        (!std::isnan(childBox.topPx) && std::fabs(childBox.topPx) > 0.5f) ||
-        !std::isnan(childBox.rightPx) || !std::isnan(childBox.bottomPx)) {
+    // A leaf shifted inside the wrapper only by the line box's ink offset is still the
+    // wrapper's text: html-snapshot measures the glyph ink rect (`top: 2px` for a 9px font with
+    // normal line height) rather than the line box. Folding it back to the wrapper's top is the
+    // original PAGX placement; a genuinely offset child (outside the wrapper box) is not text.
+    float left = std::isnan(childBox.leftPx) ? 0.0f : childBox.leftPx;
+    float top = std::isnan(childBox.topPx) ? 0.0f : childBox.topPx;
+    float childHeight = std::isnan(childBox.heightPx) ? 0.0f : childBox.heightPx;
+    bool insideWrapper = std::fabs(left) <= 0.5f && std::fabs(top) <= 0.5f;
+    bool inkOffsetInside = std::fabs(left) <= 0.5f && top >= 0.0f && top <= 0.5f * box.heightPx &&
+                           top + childHeight <= box.heightPx + 0.5f;
+    if (!insideWrapper && !inkOffsetInside) {
+      return false;
+    }
+    if (!std::isnan(childBox.rightPx) || !std::isnan(childBox.bottomPx)) {
       return false;
     }
   }
