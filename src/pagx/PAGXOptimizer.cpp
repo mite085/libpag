@@ -1579,10 +1579,10 @@ bool CanFoldPositionedTextBoxChild(const Layer* parent, const Layer* child) {
       child->contents[0] == nullptr || child->contents[0]->nodeType() != NodeType::TextBox) {
     return false;
   }
-  // The child wrapper may carry its box as an explicit width/height pair, as edge constraints
-  // (left+right / top+bottom), or as left/top plus one measured size axis. All describe the same
-  // rectangle as long as the resulting box stays inside the parent; compute the effective box so
-  // a folded container stays foldable on re-import and is not re-wrapped every round trip.
+  // Folding must be geometry-equivalent: the direct TextBox has to resolve to the same rectangle
+  // the wrapper layer occupied. A wrapper with only left/top (no explicit width/height or edge
+  // constraints) cannot prove equivalence, so keep it; and a wrapper whose explicit width differs
+  // from the space left by left/right is not equivalent either.
   float childWidth = NAN;
   float childHeight = NAN;
   if (!std::isnan(child->width)) {
@@ -1594,11 +1594,6 @@ bool CanFoldPositionedTextBoxChild(const Layer* parent, const Layer* child) {
     childHeight = child->height;
   } else if (!std::isnan(child->top) && !std::isnan(child->bottom)) {
     childHeight = parent->height - child->top - child->bottom;
-  }
-  if (std::isnan(childWidth) && !std::isnan(child->left) && !std::isnan(childHeight)) {
-    // Shrink-to-fit text wrappers drop their measured width and only keep left/top/height. The
-    // missing width is the remaining space up to the parent edge once the box is known to fit.
-    childWidth = parent->width - child->left;
   }
   if (std::isnan(childWidth) || std::isnan(childHeight) || std::isnan(child->left) ||
       std::isnan(child->top)) {
@@ -1613,16 +1608,11 @@ bool CanFoldPositionedTextBoxChild(const Layer* parent, const Layer* child) {
 
 void FoldPositionedTextBoxChild(Layer* parent, Layer* child) {
   auto* textBox = static_cast<TextBox*>(child->contents[0]);
-  float childWidth = !std::isnan(child->width) ? child->width : NAN;
-  if (std::isnan(childWidth)) {
-    childWidth = (!std::isnan(child->right)) ? parent->width - child->left - child->right
-                                             : parent->width - child->left;
-  }
-  float childHeight = !std::isnan(child->height) ? child->height : NAN;
-  if (std::isnan(childHeight)) {
-    childHeight = (!std::isnan(child->bottom)) ? parent->height - child->top - child->bottom
-                                               : parent->height - child->top;
-  }
+  float childWidth = !std::isnan(child->width) ? child->width
+                                               : parent->width - child->left - child->right;
+  float childHeight = !std::isnan(child->height)
+                          ? child->height
+                          : parent->height - child->top - child->bottom;
   textBox->left = child->left;
   textBox->top = child->top;
   textBox->right = parent->width - child->left - childWidth;

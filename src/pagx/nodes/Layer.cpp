@@ -504,7 +504,7 @@ void Layer::performContainerLayout(LayoutContext* context) {
 
     float posX = horizontal ? mainOffset : crossPos;
     float posY = horizontal ? crossPos : mainOffset;
-    child->setLayoutPosition(context, posX, posY);
+    child->setLayoutPosition(context, std::round(posX), std::round(posY));
 
     mainOffset += childMain;
     if (arrangement == Arrangement::SpaceBetween || arrangement == Arrangement::SpaceEvenly ||
