@@ -496,14 +496,17 @@ void EmitTransformCssAtFrame(const DomTargetBundle& bundle, const BundleChannelS
                              MatrixAngleState* matrixAngle) {
   if ((chSet.textAnchorXCh != nullptr || chSet.textAnchorYCh != nullptr) && bundle.hasTextOrigin &&
       bundle.primaryHost != nullptr && bundle.primaryHost->nodeType() == NodeType::Text) {
-    // Text.x / Text.y feed the layout anchor, so the tag keeps its position:absolute placement and
-    // the frame moves left/top by the channel delta instead of wrapping it in a transform.
+    // Text.x / Text.y feed the layout anchor, which the span positions with left/top. The CSS
+    // animation channel for that is a translate delta: the span keeps its absolute left/top
+    // placement and the frame moves it by (x - authored x, y - authored y) through `transform`,
+    // which the capture side and the importer both understand (left/top keyframes are dropped by
+    // the HTML importer). The static base carries the same zero translation so both ends agree.
     const Text* text = static_cast<const Text*>(bundle.primaryHost);
     float x = EvalFloatChannel(chSet, chSet.textAnchorXCh, t, text->position.x);
     float y = EvalFloatChannel(chSet, chSet.textAnchorYCh, t, text->position.y);
-    AppendCssDecl(decls, "left",
-                  CssFloatToString(bundle.textOriginX + x - text->position.x) + "px");
-    AppendCssDecl(decls, "top", CssFloatToString(bundle.textOriginY + y - text->position.y) + "px");
+    AppendCssDecl(decls, "transform",
+                  "translate(" + CssFloatToString(bundle.textOriginX + x - text->position.x) +
+                      "px, " + CssFloatToString(bundle.textOriginY + y - text->position.y) + "px)");
     return;
   }
   bool hasRepeaterChannel =

@@ -366,6 +366,8 @@ class HTMLParserContext {
     std::string shapeTargetId = {};
     // Optional Group created by the SVG resolver for fixed-origin rotation channels.
     std::string rotationTargetId = {};
+    // Optional id the SVG resolver assigns to the animated outline Path (for `d` keyframes).
+    std::string dPathTargetId = {};
     std::string fillTargetId = {};
     std::string strokeTargetId = {};
     float dashScale = 1.0f;

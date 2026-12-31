@@ -942,6 +942,30 @@ void HTMLParserContext::collectInlineSvgShapeAnimations(
           SetDOMAttribute(child, "pagx-rotation-origin-x", CssFloatToString(rotationOriginX));
           SetDOMAttribute(child, "pagx-rotation-origin-y", CssFloatToString(rotationOriginY));
         }
+        // Mark shapes whose @keyframes rewrite `d` so the SVG resolver hands the path node the
+        // animation target id its point channels are keyed by.
+        {
+          auto animName = pending.style.find("animation");
+          std::string rawAnim = animName != pending.style.end() ? animName->second : std::string();
+          bool dDriven = false;
+          for (const auto& token : SplitTopLevelWhitespace(rawAnim)) {
+            auto kfIt = _styleCascade->keyframes().find(token);
+            if (kfIt == _styleCascade->keyframes().end()) continue;
+            for (const auto& stop : kfIt->second.stops) {
+              std::unordered_map<std::string, std::string> decls;
+              ParseStyleString(stop.declarations, decls);
+              if (decls.count("d") > 0) {
+                dDriven = true;
+                break;
+              }
+            }
+            if (dDriven) break;
+          }
+          if (dDriven) {
+            pending.dPathTargetId = _idAllocator->generateUnique("svgpath");
+            SetDOMAttribute(child, "pagx-d-path-id", pending.dPathTargetId);
+          }
+        }
         pending.fillTargetId = id + "__fill";
         pending.strokeTargetId = id + "__stroke";
         pending.dashScale = dashScale;

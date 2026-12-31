@@ -608,6 +608,9 @@ class HTMLWriterContext {
     // Text -> the left/top the exported tag was placed at, so an animated `x` / `y` channel can
     // shift that anchor per frame instead of re-deriving the layout.
     std::unordered_map<const Node*, std::pair<float, float>> textOrigins = {};
+    // Texts whose `x` / `y` anchor channel is animated: their span carries a zero `transform`
+    // base the animation's translate delta composes with.
+    std::unordered_set<const Node*> animatedTextAnchors = {};
     // LayerFilter -> id of the <feFlood> its colour lands on. Colour is a CSS property on that
     // element, while the filter's geometry attributes (dx, dy, stdDeviation) are not animatable.
     std::unordered_map<const Node*, std::string> filterFloodIds = {};

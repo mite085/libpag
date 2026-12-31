@@ -498,6 +498,9 @@ void PrepareTextTarget(TargetResolver& resolver, Node* targetNode, const Animati
     if (channel != nullptr && (channel->name == "fontSize" || channel->name == "letterSpacing")) {
       resolver.ctx.animation.layoutAnimatedTexts.insert(text);
     }
+    if (channel != nullptr && (channel->name == "x" || channel->name == "y")) {
+      resolver.ctx.animation.animatedTextAnchors.insert(text);
+    }
   }
 }
 

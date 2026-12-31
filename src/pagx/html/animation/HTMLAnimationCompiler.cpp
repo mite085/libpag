@@ -565,6 +565,78 @@ bool CompileRuleForElement(CompileContext& c, const MountGroup& group,
   if (!PrepareRuleChannels(c, bundle, element, ruleSet, alphaHost, stopSet)) {
     return false;
   }
+  // A text anchor translation (Text.x / Text.y) is a pure translation of the span: the same
+  // per-axis `--pagx_<kf>-x/y` variable tracks a Layer uses describe it with full per-segment
+  // easing, and the anchored span composes them around its authored `transform`. `transform`
+  // is understood by the capture side and the HTML importer; `left`/`top` keyframes are not.
+  if (chSet.pausedFrame < 0 && (chSet.textAnchorXCh != nullptr || chSet.textAnchorYCh != nullptr) &&
+      bundle.hasTextOrigin && bundle.primaryHost != nullptr &&
+      bundle.primaryHost->nodeType() == NodeType::Text && singleRule &&
+      bundle.rangeGlyphIndex < 0) {
+    const Channel* xCh = chSet.textAnchorXCh;
+    const Channel* yCh = chSet.textAnchorYCh;
+    bool pureAnchor = true;
+    for (const auto* object : bundle.objects) {
+      for (const auto* channel : object->channels) {
+        if (channel == nullptr) {
+          continue;
+        }
+        const auto role = LookupChannelRole(NodeType::Text, channel->name);
+        if (role != TargetChannelRole::TextAnchorX && role != TargetChannelRole::TextAnchorY &&
+            role != TargetChannelRole::Unknown) {
+          pureAnchor = false;
+        }
+      }
+    }
+    if (pureAnchor && !ChannelHasSpringSegment(xCh) && !ChannelHasSpringSegment(yCh) &&
+        HasStrictlyIncreasingKeys(xCh) && HasStrictlyIncreasingKeys(yCh)) {
+      const Frame windowEnd = ruleTiming.bundleShiftFrames + ruleTiming.effectiveDuration;
+      const Channel* axes[] = {xCh, yCh};
+      bool inWindow = true;
+      for (const Channel* channel : axes) {
+        if (channel == nullptr) {
+          continue;
+        }
+        const auto& keys = static_cast<const TypedChannel<float>*>(channel)->keyframes;
+        if (keys.size() < 2 || keys.front().time < ruleTiming.bundleShiftFrames ||
+            keys.back().time > windowEnd) {
+          inWindow = false;
+        }
+      }
+      if (inWindow) {
+        const auto* text = static_cast<const Text*>(bundle.primaryHost);
+        PoseTrackOutput out = {};
+        std::string xVar = {};
+        std::string yVar = {};
+        if (xCh != nullptr) {
+          const std::string kfName = MakeSafeKeyframesName(bundle.domId, c.animCounter++);
+          xVar = "--" + kfName + "-x";
+          EmitOnePoseTrack(out, kfName, xVar, xCh, text->position.x, ruleTiming, group.animation,
+                           group.offset, group.scope != 0);
+        }
+        if (yCh != nullptr) {
+          const std::string kfName = MakeSafeKeyframesName(bundle.domId, c.animCounter++);
+          yVar = "--" + kfName + "-y";
+          EmitOnePoseTrack(out, kfName, yVar, yCh, text->position.y, ruleTiming, group.animation,
+                           group.offset, group.scope != 0);
+        }
+        if (xCh == nullptr && yCh == nullptr) {
+          return true;
+        }
+        std::string translate = "translate(" + (xVar.empty() ? "0px" : "var(" + xVar + ", 0px)") +
+                                ", " + (yVar.empty() ? "0px" : "var(" + yVar + ", 0px)") + ")";
+        // The span's authored left/top already place it; the delta lives in the transform and the
+        // static base is the same zero-translation expression the keyframes interpolate from.
+        c.edits.baseDecls[element.id] = "transform:" + translate;
+        RecordElementAnimation(c.edits, element.id, out.shorthands);
+        c.keyframesCss += out.css;
+        for (const auto& entry : out.vars) {
+          c.edits.registeredVars[entry.first] = entry.second;
+        }
+        return true;
+      }
+    }
+  }
   if (TryPoseTrackRoute(c, group, bundle, element, stopSet, ruleTiming, singleRule)) {
     return true;
   }

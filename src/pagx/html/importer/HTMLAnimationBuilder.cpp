@@ -888,6 +888,23 @@ SolidColor* FindSolidFill(Layer* layer, int layerDepth = 0) {
   return nullptr;
 }
 
+// The Fill element `layer` owns directly (its own contents list, not a descendant layer's subtree).
+// Color animation binds to the host layer so the element keeps a stable animation target across
+// rounds: a SolidColor resource id would be re-minted every export and would also collide with the
+// generated layer ids.
+Fill* FindLocalFill(Layer* layer) {
+  if (layer == nullptr) return nullptr;
+  for (auto* element : layer->contents) {
+    if (element != nullptr && element->nodeType() == NodeType::Fill) {
+      auto* fill = static_cast<Fill*>(element);
+      if (fill->color != nullptr && fill->color->nodeType() == NodeType::SolidColor) {
+        return fill;
+      }
+    }
+  }
+  return nullptr;
+}
+
 SolidColor* FindSolidFillInElements(const std::vector<Element*>& elements, int elementDepth) {
   if (elementDepth > kMaxElementDepth) return nullptr;
   for (auto* element : elements) {
@@ -947,10 +964,18 @@ bool CanAnimateTransformInPlace(const Layer* layer) {
       layer->anchorZ != 0.0f) {
     return false;
   }
-  if (layer->includeInLayout || layer->layout != LayoutMode::None || !layer->padding.isZero() ||
-      layer->hasScrollRect || layer->clipToBounds || layer->mask != nullptr) {
+  if (layer->includeInLayout || layer->hasScrollRect || layer->clipToBounds ||
+      layer->mask != nullptr) {
     return false;
   }
+  if (layer->layout == LayoutMode::None && !layer->padding.isZero()) {
+    return false;
+  }
+  // A flex / justified container keeps its own layout and its children. The runtime's x / y
+  // channels add to the layout position (`ApplyLayoutPosition`) rather than replacing it, so a
+  // CSS translate animation on the container stays in place instead of being split into
+  // outer-layout + inner-visual wrappers on every round. A container's own padding does not
+  // change that (it insets its children, not its own placement).
   if (!std::isnan(layer->right) || !std::isnan(layer->bottom) || !std::isnan(layer->centerX) ||
       !std::isnan(layer->centerY)) {
     return false;
@@ -1025,6 +1050,13 @@ Layer* SplitForTransformAnimation(Layer* outer, PAGXDocument* document,
   outer->children.push_back(inner);
   return inner;
 }
+
+// One keyframe's flattened path geometry: the authored frame time and the vertex list in path
+// order. Shared by the clip-path contour morph and the animated `d` outline rewrite.
+struct ClipStop {
+  Frame time = 0;
+  std::vector<Point> points;
+};
 
 // Extracts the quoted `d` payload from an animated `clip-path: path("...")` keyframe value. The
 // capture pipeline normalizes every clip-path shape (inset/circle/ellipse/polygon/path) to this
@@ -1519,10 +1551,6 @@ bool HTMLAnimationBuilder::buildForElement(
   // only interpolates matching shapes), so per-point float channels (`point{i}.x/.y`) line up
   // one-to-one across the timeline. `clipVerbs` captures the structure of the first stop for the
   // consistency check below.
-  struct ClipStop {
-    Frame time = 0;
-    std::vector<Point> points;
-  };
   std::vector<ClipStop> clipStops;
   std::vector<PathVerb> clipVerbs;
   size_t clipPointCount = 0;
@@ -1859,10 +1887,19 @@ bool HTMLAnimationBuilder::buildForElement(
   Matrix3D matrix3DChannelBaseline = ComposeLayerTransform3DWithoutAnchor(layer);
   Color baselineColor = {};
   SolidColor* baselineSolid = nullptr;
+  // A color animation on a plain solid-fill shape layer targets the layer itself: the layer already
+  // owns the stable DOM/import id (the element id), and its local Fill is the only paint. The
+  // SolidColor resource, by contrast, carries a generated resource id that would be minted and
+  // collide with layer ids on every round. A fill that lives deeper in the subtree (a split inner
+  // wrapper, a group) keeps the resource target.
+  bool colorOnLayer = false;
   if (!colorKeys.empty()) {
     baselineSolid = FindSolidFill(layer);
     if (baselineSolid != nullptr) {
       baselineColor = baselineSolid->color;
+      auto* localFill = FindLocalFill(layer);
+      colorOnLayer =
+          localFill != nullptr && localFill->color == baselineSolid && layer->children.empty();
     }
   }
 
@@ -2116,11 +2153,19 @@ bool HTMLAnimationBuilder::buildForElement(
           "html: 'color' animation requires a solid background-color/color fill; dropped "
           "[subset:animation-unsupported-property]");
     } else {
-      if (baselineSolid->id.empty()) {
-        baselineSolid->id = _idAllocator.generateUnique("anim");
+      // The layer target resolves the solid as the first Fill of its subtree, so the channel keeps
+      // its keyframes but the animation object addresses the stable layer id.
+      std::string colorTarget = baselineSolid->id;
+      if (colorOnLayer && !layer->id.empty()) {
+        colorTarget = layer->id;
+      } else {
+        if (baselineSolid->id.empty()) {
+          baselineSolid->id = _idAllocator.generateUnique("anim");
+        }
+        colorTarget = baselineSolid->id;
       }
       auto* object = _document->makeNode<AnimationObject>();
-      object->target = baselineSolid->id;
+      object->target = colorTarget;
       auto* ch = _document->makeNode<TypedChannel<Color>>();
       ch->name = "color";
       ch->keyframes = std::move(colorKeys);
@@ -2363,8 +2408,8 @@ bool HTMLAnimationBuilder::buildForElement(
 
 bool HTMLAnimationBuilder::buildForInlineSvgShape(
     const std::unordered_map<std::string, std::string>& style, const std::string& shapeTargetId,
-    const std::string& rotationTargetId, const std::string& fillTargetId,
-    const std::string& strokeTargetId, float dashScale) {
+    const std::string& rotationTargetId, const std::string& dPathTargetId,
+    const std::string& fillTargetId, const std::string& strokeTargetId, float dashScale) {
   if (_document == nullptr || _keyframes == nullptr) return false;
   auto shorthandIt = style.find("animation");
   bool hasShorthand = shorthandIt != style.end() && !Trim(shorthandIt->second).empty();
@@ -2460,6 +2505,14 @@ bool HTMLAnimationBuilder::buildForInlineSvgShape(
     std::vector<std::pair<Frame, Matrix>> transformStops;
     bool transformAllPureTranslate = true;
     bool transformInvalid = false;
+    // Per-keyframe `d: path("...")` geometry on the shape. Every stop carries the outline, so a
+    // shape whose outline the keyframes rewrite (e.g. a polystar slide exported as a rewritten
+    // outline) animates its vertices instead of its transform.
+    std::vector<ClipStop> dStops;
+    std::vector<PathVerb> dVerbs;
+    size_t dPointCount = 0;
+    bool dStructureConsistent = true;
+    bool hasD = false;
 
     for (const auto& stop : stops) {
       Frame time = static_cast<Frame>(
@@ -2469,7 +2522,30 @@ bool HTMLAnimationBuilder::buildForInlineSvgShape(
       for (const auto& kv : decls) {
         const std::string& prop = kv.first;
         const std::string& val = kv.second;
-        if (prop == "opacity") {
+        if (prop == "d") {
+          std::string d = ExtractClipPathD(val);
+          if (d.empty()) {
+            dStructureConsistent = false;
+          } else {
+            PathData pd = PathDataFromSVGString(d);
+            if (pd.isEmpty() || pd.verbs().empty()) {
+              dStructureConsistent = false;
+            } else {
+              hasD = true;
+              ClipStop cs;
+              cs.time = time;
+              cs.points.assign(pd.points().begin(), pd.points().end());
+              if (dStops.empty()) {
+                dVerbs.assign(pd.verbs().begin(), pd.verbs().end());
+                dPointCount = cs.points.size();
+              } else if (cs.points.size() != dPointCount || pd.verbs().size() != dVerbs.size() ||
+                         !std::equal(pd.verbs().begin(), pd.verbs().end(), dVerbs.begin())) {
+                dStructureConsistent = false;
+              }
+              dStops.push_back(std::move(cs));
+            }
+          }
+        } else if (prop == "opacity") {
           float f = 0.0f;
           if (parseFloatVal(val, f)) {
             alphaKeys.push_back({time, std::max(0.0f, std::min(1.0f, f)), interp, {}, {}});
@@ -2698,6 +2774,65 @@ bool HTMLAnimationBuilder::buildForInlineSvgShape(
       channel->keyframes = std::move(rotationKeys);
       object->channels.push_back(channel);
       animation->objects.push_back(object);
+    }
+
+    // Animated SVG outline (`d: path("...")` keyframes on a polystar/path shape). The path node's
+    // per-vertex float channels rebuild the outline each frame, mirroring the clip-path morph.
+    bool dUsable = hasD && dStructureConsistent && dStops.size() >= 2 && dPointCount > 0 &&
+                   !dPathTargetId.empty();
+    if (hasD && !dUsable && dPathTargetId.empty()) {
+      _diagnostics.warn(
+          "html: inline-svg 'd' animation has no path node to target; dropped "
+          "[subset:animation-unsupported-property]");
+    } else if (hasD && !dStructureConsistent) {
+      _diagnostics.warn(
+          "html: inline-svg 'd' keyframes do not share a compatible shape; dropped "
+          "[subset:animation-unsupported-property]");
+    }
+    if (dUsable) {
+      auto* object = _document->makeNode<AnimationObject>();
+      object->target = dPathTargetId;
+      for (size_t i = 0; i < dPointCount; i++) {
+        const Point& base = dStops.front().points[i];
+        std::vector<Keyframe<float>> xKeysPt;
+        std::vector<Keyframe<float>> yKeysPt;
+        bool xVary = false;
+        bool yVary = false;
+        for (const auto& ds : dStops) {
+          if (i >= ds.points.size()) continue;
+          float x = ds.points[i].x;
+          float y = ds.points[i].y;
+          xKeysPt.push_back({ds.time, x, interp, {}, {}});
+          yKeysPt.push_back({ds.time, y, interp, {}, {}});
+          if (std::abs(x - base.x) > 1e-3f) xVary = true;
+          if (std::abs(y - base.y) > 1e-3f) yVary = true;
+        }
+        ApplyBezierHandles(xKeysPt, interp, easing.x1, easing.y1, easing.x2, easing.y2);
+        ApplyBezierHandles(yKeysPt, interp, easing.x1, easing.y1, easing.x2, easing.y2);
+        if (easing.kind == ResolvedEasing::Kind::Steps) {
+          ExpandSteps(xKeysPt, easing.stepCount, easing.stepJump);
+          ExpandSteps(yKeysPt, easing.stepCount, easing.stepJump);
+        }
+        ApplyFillMode(xKeysPt, spec.fillMode, base.x, loopOnce, activeEnd);
+        ApplyFillMode(yKeysPt, spec.fillMode, base.y, loopOnce, activeEnd);
+        TrimStaticBoundaryKeyframes(xKeysPt);
+        TrimStaticBoundaryKeyframes(yKeysPt);
+        if (xVary) {
+          auto* ch = _document->makeNode<TypedChannel<float>>();
+          ch->name = "point" + std::to_string(i) + ".x";
+          ch->keyframes = std::move(xKeysPt);
+          object->channels.push_back(ch);
+        }
+        if (yVary) {
+          auto* ch = _document->makeNode<TypedChannel<float>>();
+          ch->name = "point" + std::to_string(i) + ".y";
+          ch->keyframes = std::move(yKeysPt);
+          object->channels.push_back(ch);
+        }
+      }
+      if (!object->channels.empty()) {
+        animation->objects.push_back(object);
+      }
     }
 
     // Group channels by their target painter node (fill vs stroke).
