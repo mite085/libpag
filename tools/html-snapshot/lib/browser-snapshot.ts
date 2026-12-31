@@ -5105,8 +5105,11 @@ function renderElementBox(el, parentRect, opts, precomputed) {
   // upstream in `flexItemChildren`, so anything that reaches here is
   // layout-active.
   const rectIsDegenerate = !opts.flexItem && !nonZero(rect);
+  // An empty leaf with a degenerate rect would render as nothing, so skip it. A degenerate box
+  // that still carries an id/name (or has children/text) is kept so its structure survives;
+  // its emitted box keeps a real zero extent instead of dropping the element entirely.
   if (rectIsDegenerate && !elementHasChildren(el) && !gatherDirectText(el) &&
-      !syntheticText(el)) {
+      !syntheticText(el) && !el.getAttribute('id') && !el.getAttribute('name')) {
     return '';
   }
 

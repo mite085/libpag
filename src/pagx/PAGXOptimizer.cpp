@@ -1027,6 +1027,12 @@ bool DowngradeShellChildrenInLayer(PAGXDocument* doc, Layer* layer,
     if (LayerHasUnresolvedImport(child)) {
       return changed;
     }
+    // A positioned child carries its own offset from the parent origin. Folding it into a Group
+    // at the parent origin would move its payload, so it cannot be downgraded.
+    if ((!std::isnan(child->left) && std::fabs(child->left) > 1e-3f) ||
+        (!std::isnan(child->top) && std::fabs(child->top) > 1e-3f)) {
+      return changed;
+    }
   }
   // All children are downgradable.
   for (auto* child : layer->children) {
@@ -1385,7 +1391,12 @@ bool AxisFills(float childSize, float parentSize, float childPercent) {
   if (!std::isnan(childPercent)) {
     return childPercent == 100.0f;
   }
-  return !std::isnan(childSize) && !std::isnan(parentSize) && childSize == parentSize;
+  // A round-tripped wrapper keeps the width it was measured with, which can differ from the
+  // parent's frame by a sub-pixel (72.95 vs 72.9, or a 100% child written back as 73). Treat
+  // sizes that agree to within half a pixel as filling so the wrapper can be absorbed instead of
+  // re-emitted every round trip.
+  return !std::isnan(childSize) && !std::isnan(parentSize) &&
+         std::fabs(childSize - parentSize) < 0.5f;
 }
 
 bool ChildFillsParent(const Layer* parent, const Layer* child) {
@@ -1462,6 +1473,14 @@ bool CanAbsorbFillingChild(const Layer* parent, const Layer* child,
     return false;
   }
   if (!ChildFillsParent(parent, child)) {
+    return false;
+  }
+  // The child may already carry a round-tripped position (left/top written back as authored
+  // attributes). Absorbing a positioned child would move its payload to the parent origin, so only
+  // a child that sits at (0, 0) relative to the parent can be dissolved. This is checked after
+  // ChildFillsParent, whose IsZeroOrUnset already accepts zero-valued positions.
+  if ((!std::isnan(child->left) && std::fabs(child->left) > 1e-3f) ||
+      (!std::isnan(child->top) && std::fabs(child->top) > 1e-3f)) {
     return false;
   }
   // An import directive resolves into `contents`, so mixing it with pre-existing content on either
@@ -1560,30 +1579,70 @@ bool CanFoldPositionedTextBoxChild(const Layer* parent, const Layer* child) {
       child->contents[0] == nullptr || child->contents[0]->nodeType() != NodeType::TextBox) {
     return false;
   }
-  if (std::isnan(child->width) || std::isnan(child->height) || std::isnan(child->left) ||
-      std::isnan(child->top) || !std::isnan(child->right) || !std::isnan(child->bottom)) {
+  // The child wrapper may carry its box as an explicit width/height pair, as edge constraints
+  // (left+right / top+bottom), or as left/top plus one measured size axis. All describe the same
+  // rectangle as long as the resulting box stays inside the parent; compute the effective box so
+  // a folded container stays foldable on re-import and is not re-wrapped every round trip.
+  float childWidth = NAN;
+  float childHeight = NAN;
+  if (!std::isnan(child->width)) {
+    childWidth = child->width;
+  } else if (!std::isnan(child->left) && !std::isnan(child->right)) {
+    childWidth = parent->width - child->left - child->right;
+  }
+  if (!std::isnan(child->height)) {
+    childHeight = child->height;
+  } else if (!std::isnan(child->top) && !std::isnan(child->bottom)) {
+    childHeight = parent->height - child->top - child->bottom;
+  }
+  if (std::isnan(childWidth) && !std::isnan(child->left) && !std::isnan(childHeight)) {
+    // Shrink-to-fit text wrappers drop their measured width and only keep left/top/height. The
+    // missing width is the remaining space up to the parent edge once the box is known to fit.
+    childWidth = parent->width - child->left;
+  }
+  if (std::isnan(childWidth) || std::isnan(childHeight) || std::isnan(child->left) ||
+      std::isnan(child->top)) {
     return false;
   }
   if (!child->contents[0]->id.empty()) {
     return false;
   }
-  return parent->width - child->left - child->width >= -0.5f &&
-         parent->height - child->top - child->height >= -0.5f;
+  return parent->width - child->left - childWidth >= -0.5f &&
+         parent->height - child->top - childHeight >= -0.5f;
 }
 
 void FoldPositionedTextBoxChild(Layer* parent, Layer* child) {
   auto* textBox = static_cast<TextBox*>(child->contents[0]);
+  float childWidth = !std::isnan(child->width) ? child->width : NAN;
+  if (std::isnan(childWidth)) {
+    childWidth = (!std::isnan(child->right)) ? parent->width - child->left - child->right
+                                             : parent->width - child->left;
+  }
+  float childHeight = !std::isnan(child->height) ? child->height : NAN;
+  if (std::isnan(childHeight)) {
+    childHeight = (!std::isnan(child->bottom)) ? parent->height - child->top - child->bottom
+                                               : parent->height - child->top;
+  }
   textBox->left = child->left;
   textBox->top = child->top;
-  textBox->right = parent->width - child->left - child->width;
-  textBox->bottom = parent->height - child->top - child->height;
+  textBox->right = parent->width - child->left - childWidth;
+  textBox->bottom = parent->height - child->top - childHeight;
   textBox->width = NAN;
   textBox->height = NAN;
   textBox->percentWidth = NAN;
   textBox->percentHeight = NAN;
   parent->contents.push_back(textBox);
   child->contents.clear();
-  parent->children.clear();
+  auto it = std::find(parent->children.begin(), parent->children.end(), child);
+  if (it != parent->children.end()) {
+    parent->children.erase(it);
+  }
+  if (parent->children.empty()) {
+    parent->layout = LayoutMode::None;
+    parent->gap = 0.0f;
+    parent->alignment = Alignment::Stretch;
+    parent->arrangement = Arrangement::Start;
+  }
 }
 
 // Recursively collapse single-child nests in `layers`. Children are processed first (bottom-up), so

@@ -176,8 +176,11 @@ void LayoutNode::PerformConstraintLayout(const std::vector<LayoutNode*>& nodes, 
           CalculateConstrainedPosition(cw, ch, child->layoutWidth, child->layoutHeight, *child);
       float relX = std::isnan(pos.x) ? 0.0f : pos.x;
       float relY = std::isnan(pos.y) ? 0.0f : pos.y;
-      float finalX = hasPadding ? std::round(relX + padding.left) : std::round(relX);
-      float finalY = hasPadding ? std::round(relY + padding.top) : std::round(relY);
+      // Keep the sub-pixel position: rounding here snaps a constraint-resolved offset to whole
+      // pixels, which shifts small inline shapes (e.g. a positioned SVG glyph) away from the layout
+      // the author measured.
+      float finalX = hasPadding ? relX + padding.left : relX;
+      float finalY = hasPadding ? relY + padding.top : relY;
       // Phase 4: write self position and layoutX/layoutY.
       child->setLayoutPosition(context, finalX, finalY);
     }
