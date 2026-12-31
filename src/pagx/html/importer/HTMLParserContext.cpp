@@ -29,8 +29,11 @@
 #include "pagx/nodes/Animation.h"
 #include "pagx/nodes/AnimationObject.h"
 #include "pagx/nodes/Channel.h"
+#include "pagx/nodes/Fill.h"
 #include "pagx/nodes/Image.h"
 #include "pagx/nodes/Layer.h"
+#include "pagx/nodes/SolidColor.h"
+#include "pagx/nodes/Stroke.h"
 #include "pagx/nodes/State.h"
 #include "pagx/nodes/StateMachine.h"
 #include "pagx/nodes/StateRegion.h"
@@ -1288,6 +1291,174 @@ static bool IsLayerTextHostShell(const Layer* layer) {
          !layer->clipToBounds && layer->alpha == 1.0f && layer->blendMode == BlendMode::Normal;
 }
 
+// html-snapshot flattens a wrapped text leaf into one absolutely-positioned `<span>` per visual
+// line (each span is `white-space: nowrap` and carries the line's measured rect). When the
+// fragment stack is turned into one layer per line, the original PAGX TextBox is lost and the
+// next export grows a layer/Text per line. Fold the stack back into a single TextBox: the lines
+// share the same text style and are spaced by the line-height, so joining them with hard line
+// breaks and keeping the line-height renders identically and round-trips as one TextBox.
+namespace {
+
+struct LineFragment {
+  Layer* layer = nullptr;
+  TextBox* textBox = nullptr;
+  Text* text = nullptr;
+};
+
+bool CollectLineFragment(Layer* layer, LineFragment& out) {
+  if (layer == nullptr || !layer->children.empty() || layer->contents.size() != 1 ||
+      !layer->styles.empty() || !layer->filters.empty() || layer->mask != nullptr ||
+      layer->hasScrollRect || layer->clipToBounds || layer->alpha != 1.0f ||
+      layer->blendMode != BlendMode::Normal || layer->layout != LayoutMode::None ||
+      !layer->id.empty() || !layer->name.empty()) {
+    return false;
+  }
+  Element* content = layer->contents[0];
+  if (content == nullptr || content->nodeType() != NodeType::TextBox) {
+    return false;
+  }
+  auto* textBox = static_cast<TextBox*>(content);
+  if (textBox->writingMode != WritingMode::Horizontal || textBox->paragraphAlign != ParagraphAlign::Near ||
+      textBox->overflow != Overflow::Visible || !textBox->padding.isZero() ||
+      (textBox->percentHeight > 0.0f && !std::isnan(textBox->percentHeight))) {
+    return false;
+  }
+  if (textBox->elements.size() < 2 || textBox->elements.size() > 3) {
+    return false;
+  }
+  Text* text = nullptr;
+  for (auto* element : textBox->elements) {
+    if (element == nullptr) {
+      return false;
+    }
+    if (element->nodeType() == NodeType::Text) {
+      if (text != nullptr) {
+        return false;
+      }
+      text = static_cast<Text*>(element);
+    } else if (element->nodeType() != NodeType::Fill && element->nodeType() != NodeType::Stroke) {
+      return false;
+    }
+  }
+  if (text == nullptr || text->text.empty() || text->text.find('\n') != std::string::npos) {
+    return false;
+  }
+  if (!layer->matrix.isIdentity() || !layer->matrix3D.isIdentity()) {
+    return false;
+  }
+  out = {layer, textBox, text};
+  return true;
+}
+
+bool SameTextStyle(const Text* a, const Text* b) {
+  return a->fontFamily == b->fontFamily && a->fontStyle == b->fontStyle &&
+         a->fauxBold == b->fauxBold && a->fauxItalic == b->fauxItalic &&
+         std::fabs(a->fontSize - b->fontSize) < 1e-3f &&
+         std::fabs(a->letterSpacing - b->letterSpacing) < 1e-3f &&
+         a->textAnchor == b->textAnchor && a->baseline == b->baseline;
+}
+
+bool TextBoxPaintSame(const Element* a, const Element* b) {
+  if (a == nullptr || b == nullptr || a->nodeType() != b->nodeType()) {
+    return false;
+  }
+  if (a->nodeType() == NodeType::Stroke) {
+    auto* sa = static_cast<const Stroke*>(a);
+    auto* sb = static_cast<const Stroke*>(b);
+    return std::fabs(sa->width - sb->width) < 1e-3f && sa->align == sb->align &&
+           sa->color != nullptr && sb->color != nullptr &&
+           sa->color->nodeType() == NodeType::SolidColor &&
+           sb->color->nodeType() == NodeType::SolidColor &&
+           static_cast<const SolidColor*>(sa->color)->color ==
+               static_cast<const SolidColor*>(sb->color)->color;
+  }
+  if (a->nodeType() == NodeType::Fill) {
+    auto* fa = static_cast<const Fill*>(a);
+    auto* fb = static_cast<const Fill*>(b);
+    return fa->color != nullptr && fb->color != nullptr &&
+           fa->color->nodeType() == NodeType::SolidColor &&
+           fb->color->nodeType() == NodeType::SolidColor &&
+           static_cast<const SolidColor*>(fa->color)->color ==
+               static_cast<const SolidColor*>(fb->color)->color;
+  }
+  return false;
+}
+
+}  // namespace
+
+static bool TryFoldLineFragmentStack(Layer* host) {
+  if (host == nullptr || host->children.size() < 2 || !host->contents.empty() ||
+      !host->styles.empty() || !host->filters.empty() || host->mask != nullptr ||
+      host->hasScrollRect || host->clipToBounds || host->alpha != 1.0f ||
+      host->blendMode != BlendMode::Normal || !host->id.empty() || !host->name.empty() ||
+      !host->matrix.isIdentity() || !host->matrix3D.isIdentity()) {
+    return false;
+  }
+  std::vector<LineFragment> fragments;
+  fragments.reserve(host->children.size());
+  for (auto* child : host->children) {
+    LineFragment fragment;
+    if (!CollectLineFragment(child, fragment)) {
+      return false;
+    }
+    fragments.push_back(fragment);
+  }
+  if (fragments.size() < 2) return false;
+  TextBox* first = fragments.front().textBox;
+  Text* firstText = fragments.front().text;
+  // Justified text is exported with per-paragraph <br> splitting that the snapshot would split
+  // again; leave those boxes alone.
+  if (first->textAlign == TextAlign::Justify) {
+    return false;
+  }
+  for (size_t i = 1; i < fragments.size(); i++) {
+    const auto& fragment = fragments[i];
+    if (!SameTextStyle(firstText, fragment.text)) return false;
+    if (fragment.textBox->textAlign != first->textAlign ||
+        std::fabs(fragment.textBox->lineHeight - first->lineHeight) > 1e-3f ||
+        fragment.textBox->wordWrap != first->wordWrap) {
+      return false;
+    }
+    if (fragment.textBox->elements.size() != first->elements.size()) return false;
+    for (size_t p = 1; p < first->elements.size(); p++) {
+      if (!TextBoxPaintSame(first->elements[p], fragment.textBox->elements[p])) return false;
+    }
+  }
+  // Every line must be a full-width line box stacked at the line-height (top == i * lineHeight);
+  // a stack with explicit positions that do not follow the line-height is a different layout.
+  float lineHeight = first->lineHeight;
+  if (std::isnan(lineHeight) || lineHeight <= 0.0f) {
+    return false;
+  }
+  bool flexStack = host->layout == LayoutMode::Vertical;
+  for (size_t i = 0; i < fragments.size(); i++) {
+    Layer* layer = fragments[i].layer;
+    if (flexStack) {
+      // A flex column already stacks the children in order; only geometry that contradict the
+      // stack is a different layout.
+      if (!std::isnan(layer->top) && std::fabs(layer->top) > 0.01f) return false;
+    } else {
+      float expectedTop = static_cast<float>(i) * lineHeight;
+      float top = std::isnan(layer->top) ? 0.0f : layer->top;
+      if (std::fabs(top - expectedTop) > 0.25f) return false;
+    }
+    if (!std::isnan(layer->left) && std::fabs(layer->left) > 0.01f) return false;
+    if (!std::isnan(layer->height) && std::fabs(layer->height - lineHeight) > 0.25f) return false;
+  }
+  std::string joined;
+  for (const auto& fragment : fragments) {
+    joined += fragment.text->text;
+    joined += '\n';
+  }
+  joined.pop_back();
+  firstText->text = joined;
+  host->children.clear();
+  host->contents.push_back(static_cast<Element*>(first));
+  host->layout = LayoutMode::None;
+  host->gap = 0;
+  return true;
+}
+
 // The HTML exporter encodes a centered single-run Text as an anchor span shifted by
 // `translateX(-50%)`. html-snapshot materializes that shift as a pure-translation wrapper layer
 // around an intrinsic-center text layer; fold the pair back into the host as a bare centered Text
@@ -1479,6 +1650,7 @@ Layer* HTMLParserContext::convertContainer(const std::shared_ptr<DOMNode>& eleme
   if (!box.displayFlex) {
     TryFoldAnchoredTextHost(contentHost);
   }
+  TryFoldLineFragmentStack(contentHost);
   tryAbsorbMarkedTextWrapper(contentHost, box);
   // Rebuild any CSS mask / clip-path into a PAGX mask layer on the masked content layer. Runs
   // after children are attached so the mask layer is appended last; it shares `layer`'s local
