@@ -3179,9 +3179,10 @@ static bool IsScaleTranslateMatrix(const Matrix& matrix) {
 
 bool HTMLWriter::collectCollapsedInlineSvgElements(const std::vector<Element*>& elements,
                                                    const Matrix& transform,
-                                                   std::vector<PendingSVGDraw>* draws) {
+                                                   std::vector<PendingSVGDraw>* draws,
+                                                   const TrimPath** parentTrim) {
   std::vector<GeoInfo> geos = {};
-  const TrimPath* trim = nullptr;
+  const TrimPath* trim = parentTrim != nullptr ? *parentTrim : nullptr;
   for (size_t i = 0; i < elements.size(); i++) {
     auto* element = elements[i];
     if (element == nullptr) {
@@ -3233,7 +3234,14 @@ bool HTMLWriter::collectCollapsedInlineSvgElements(const std::vector<Element*>& 
             continue;
           }
           if (g.type == NodeType::Rectangle) {
-            g.modifiedPathData = RectToPathData(static_cast<const Rectangle*>(g.element));
+            auto* rect = static_cast<const Rectangle*>(g.element);
+            if (rect->roundness > 0) {
+              // A rounded fill keeps its native `<rect rx>`: converting it to an arc path widens
+              // the viewBox by a sub-pixel of arc bounds and turns the first export's `<rect>`
+              // into a `<path>` on the next round trip.
+              continue;
+            }
+            g.modifiedPathData = RectToPathData(rect);
           } else {
             PathData pathData = PathDataFromSVGString("");
             GeoToPathData(g.element, g.type, pathData);
@@ -3261,7 +3269,11 @@ bool HTMLWriter::collectCollapsedInlineSvgElements(const std::vector<Element*>& 
         return false;
       }
       Matrix inner = transform * BuildGroupMatrix(group);
-      if (!collectCollapsedInlineSvgElements(group->elements, inner, draws)) {
+      // A resolved inline SVG paints each shape as its own Group whose trim follows its painters,
+      // so the trim state has to flow into the nested scope. Passing the current trim by pointer
+      // keeps a sibling's trim from leaking back out unless the nested scope reports one.
+      const TrimPath* nestedTrim = trim;
+      if (!collectCollapsedInlineSvgElements(group->elements, inner, draws, &nestedTrim)) {
         return false;
       }
       continue;

@@ -298,6 +298,12 @@ class HTMLWriterContext {
   float docWidth = 0;
   float docHeight = 0;
   std::map<const Stroke*, std::unordered_set<const TrimPath*>> ignoredDashTrims = {};
+  // Group ordinal per TrimPath whose static window is written through the dashed encoding. One
+  // ordinal covers a whole trim (all shapes of a continuous trim share it); it is only used for
+  // the importer's diagnostic grouping and is stable because the writer walks the document in
+  // order.
+  std::unordered_map<const TrimPath*, size_t> trimGroupOrdinals = {};
+  size_t trimGroupSerial = 0;
   std::unordered_set<const Composition*> visitedCompositions = {};
 
   // Guard against runaway recursion through writeLayer / writeGroup / writeComposition /
@@ -1029,7 +1035,8 @@ class HTMLWriter {
   bool writeCollapsedInlineSvg(HTMLBuilder& out, const Layer* layer);
   bool collectCollapsedInlineSvgElements(const std::vector<Element*>& elements,
                                          const Matrix& transform,
-                                         std::vector<PendingSVGDraw>* draws);
+                                         std::vector<PendingSVGDraw>* draws,
+                                         const TrimPath** parentTrim = nullptr);
   // Snapshot splits a layer's own background geometry into a positioned child div, which HTML
   // import turns into an anonymous child Layer whose only content is a 100%-sized solid shape.
   // Emitting that as "layer div + inner background div" would add a wrapper layer per round trip,
@@ -1140,6 +1147,18 @@ class HTMLWriter {
                  const Stroke* stroke, const TextBox* textBox, float alpha, bool hasTrim,
                  const TrimPath* curTrim, bool hasMerge, MergePathMode mergeMode);
   void applyTrimAttrs(HTMLBuilder& builder, const TrimPath* trim);
+  // Records the trim on a trimmed tag as `data-pagx-trim*` attributes. SVG has no native TrimPath,
+  // so the static dashed encoding (`pathLength="1"` + fractional `stroke-dasharray`) would be baked
+  // into absolute pixels by an SVG importer; the marker lets the HTML importer rebuild the real
+  // TrimPath element instead. Continuous-mode trims mark every painted shape with the same group
+  // ordinal so the importer can regroup them without measuring geometry.
+  // `hidden` marks a shape that the trim's window leaves fully outside: the HTML exporter keeps
+  // its geometry transparently so a re-imported continuous trim still measures the full group.
+  void applyTrimMarker(HTMLBuilder& builder, const TrimPath* trim, size_t geoIndex, size_t geoCount,
+                       bool hidden = false);
+  // Returns the group ordinal of `trim` for this export (assigned on first use). A null trim (or
+  // one with the identity window) has no ordinal.
+  size_t trimGroupOrdinal(const TrimPath* trim);
   void applyTrimAttrsContinuous(HTMLBuilder& builder, const TrimPath* trim,
                                 const std::vector<float>& pathLengths, float totalLength,
                                 size_t geoIndex);

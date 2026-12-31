@@ -2355,9 +2355,12 @@ void HTMLWriter::emitSVGContent(HTMLBuilder& out, const std::vector<GeoInfo>& ge
 
   for (size_t geoIdx = 0; geoIdx < geos.size(); geoIdx++) {
     auto& g = geos[geoIdx];
-    if (isContinuousTrim && !isContinuousTrimVisible(trim, pathLengths, totalPathLength, geoIdx)) {
-      continue;
-    }
+    // A continuous trim that leaves a shape out of its window still has to carry the shape's
+    // geometry: the trim measures all shapes of the group together, so dropping it here would
+    // make the re-imported trim shorter when it is rebuilt from this HTML. Emit the shape with a
+    // transparent stroke instead of skipping it.
+    bool trimmedOut =
+        isContinuousTrim && !isContinuousTrimVisible(trim, pathLengths, totalPathLength, geoIdx);
     // A RoundCorner paints through this shape too: its radius animation resolves by node and scope,
     // so the modifier needs a record on the same tag (R27).
     std::vector<const Node*> geoIdCandidates = {stroke, fill, authoredTrim, g.element};
@@ -2391,6 +2394,9 @@ void HTMLWriter::emitSVGContent(HTMLBuilder& out, const std::vector<GeoInfo>& ge
       applySVGFill(out, trim ? nullptr : fill, x0, y0, sw, sh);
       if (isContinuousTrim) {
         applySVGStroke(out, stroke, computeGeoPathLength(g));
+        if (trimmedOut) {
+          out.addAttr("stroke-opacity", "0");
+        }
         applyTrimAttrsContinuous(out, trim, pathLengths, totalPathLength, geoIdx);
       } else {
         applySVGStroke(out, stroke);
@@ -2448,6 +2454,9 @@ void HTMLWriter::emitSVGContent(HTMLBuilder& out, const std::vector<GeoInfo>& ge
         applySVGFill(out, trim ? nullptr : fill, x0, y0, sw, sh);
         if (isContinuousTrim) {
           applySVGStroke(out, stroke, computeGeoPathLength(g));
+          if (trimmedOut) {
+            out.addAttr("stroke-opacity", "0");
+          }
           applyTrimAttrsContinuous(out, trim, pathLengths, totalPathLength, geoIdx);
         } else {
           applySVGStroke(out, stroke);
@@ -2486,6 +2495,9 @@ void HTMLWriter::emitSVGContent(HTMLBuilder& out, const std::vector<GeoInfo>& ge
         applySVGFill(out, trim ? nullptr : fill, x0, y0, sw, sh);
         if (isContinuousTrim) {
           applySVGStroke(out, stroke, computeGeoPathLength(g));
+          if (trimmedOut) {
+            out.addAttr("stroke-opacity", "0");
+          }
           applyTrimAttrsContinuous(out, trim, pathLengths, totalPathLength, geoIdx);
         } else {
           applySVGStroke(out, stroke);
@@ -2506,6 +2518,9 @@ void HTMLWriter::emitSVGContent(HTMLBuilder& out, const std::vector<GeoInfo>& ge
           applySVGFill(out, trim ? nullptr : fill, x0, y0, sw, sh);
           if (isContinuousTrim) {
             applySVGStroke(out, stroke, computeGeoPathLength(g));
+            if (trimmedOut) {
+              out.addAttr("stroke-opacity", "0");
+            }
             applyTrimAttrsContinuous(out, trim, pathLengths, totalPathLength, geoIdx);
           } else {
             applySVGStroke(out, stroke);
@@ -2528,6 +2543,9 @@ void HTMLWriter::emitSVGContent(HTMLBuilder& out, const std::vector<GeoInfo>& ge
           applySVGFill(out, trim ? nullptr : fill, x0, y0, sw, sh);
           if (isContinuousTrim) {
             applySVGStroke(out, stroke, computeGeoPathLength(g));
+            if (trimmedOut) {
+              out.addAttr("stroke-opacity", "0");
+            }
             applyTrimAttrsContinuous(out, trim, pathLengths, totalPathLength, geoIdx);
           } else {
             applySVGStroke(out, stroke);
