@@ -2819,8 +2819,19 @@ HTMLWriter::LayerLayoutStyle HTMLWriter::buildLayerLayoutStyle(
     _ctx->childLayerOffsetY = -repeaterOffsetY;
     _ctx->savedChildLayerOffsetX = _ctx->childLayerOffsetX;
     _ctx->savedChildLayerOffsetY = _ctx->childLayerOffsetY;
-    if (!repeater && (result.isFlexContainer || !layer->contents.empty() ||
-                      layer->composition != nullptr || !layer->children.empty())) {
+    bool hasBlurStyle = false;
+    for (const auto* layerStyle : layer->styles) {
+      if (layerStyle != nullptr && layerStyle->nodeType() == NodeType::BackgroundBlurStyle) {
+        hasBlurStyle = true;
+        break;
+      }
+    }
+    // A style-only layer with a BackgroundBlurStyle paints a `position:inset:0;backdrop-filter`
+    // child div; without the layer's own size that div collapses to 0x0 and the snapshot drops the
+    // backdrop filter, so pin the layer bounds exactly like a layer with paint content.
+    if (!repeater &&
+        (result.isFlexContainer || !layer->contents.empty() || layer->composition != nullptr ||
+         !layer->children.empty() || hasBlurStyle)) {
       auto bounds = layer->layoutBounds();
       float outputWidth = bounds.width;
       float outputHeight = bounds.height;
@@ -2994,21 +3005,29 @@ void HTMLWriter::writeLayerContent(HTMLBuilder& out, const Layer* layer, LayerCo
     }
   }
 
-  for (auto* layerStyle : layer->styles) {
-    if (layerStyle->nodeType() == NodeType::BackgroundBlurStyle &&
-        layerStyle->blendMode == BlendMode::Normal) {
-      auto blur = static_cast<const BackgroundBlurStyle*>(layerStyle);
-      float avg = (blur->blurX + blur->blurY) / 2.0f;
-      if (avg > 0) {
-        std::string blurStyle = "position:absolute;inset:0;backdrop-filter:blur(" +
-                                CssFloatToString(avg) + "px);-webkit-backdrop-filter:blur(" +
-                                CssFloatToString(avg) + "px)" + ClipPathFromContents(layer);
-        if (state.filterStyle.suppressGroupOpacity && state.layerAlpha < 1.0f) {
-          blurStyle += ";opacity:" + CssFloatToString(state.layerAlpha);
+
+  // A layer that carries its own BackgroundBlurStyle (and nothing else) writes that blur on its
+  // own element in writeLayer, so no `inset:0` child div is emitted for it here.
+  const bool styleOnlyBackdrop = layer->contents.empty() && layer->children.empty() &&
+                                 layer->composition == nullptr && layer->mask == nullptr &&
+                                 layer->layout == LayoutMode::None;
+  if (!styleOnlyBackdrop) {
+    for (auto* layerStyle : layer->styles) {
+      if (layerStyle->nodeType() == NodeType::BackgroundBlurStyle &&
+          layerStyle->blendMode == BlendMode::Normal) {
+        auto blur = static_cast<const BackgroundBlurStyle*>(layerStyle);
+        float avg = (blur->blurX + blur->blurY) / 2.0f;
+        if (avg > 0) {
+          std::string blurStyle = "position:absolute;inset:0;backdrop-filter:blur(" +
+                                  CssFloatToString(avg) + "px);-webkit-backdrop-filter:blur(" +
+                                  CssFloatToString(avg) + "px)" + ClipPathFromContents(layer);
+          if (state.filterStyle.suppressGroupOpacity && state.layerAlpha < 1.0f) {
+            blurStyle += ";opacity:" + CssFloatToString(state.layerAlpha);
+          }
+          out.openTag("div");
+          out.addAttr("style", blurStyle);
+          out.closeTagSelfClosing();
         }
-        out.openTag("div");
-        out.addAttr("style", blurStyle);
-        out.closeTagSelfClosing();
       }
     }
   }
@@ -3323,6 +3342,16 @@ bool HTMLWriter::writeCollapsedInlineSvg(HTMLBuilder& out, const Layer* layer) {
     wrapperCount++;
   }
   if (leaf == nullptr || wrapperCount == 0) {
+    return false;
+  }
+  // A single fill-only Rectangle/Ellipse is emitted as a plain CSS box by writeMergedBackgroundLayer
+  // (border-radius / background-color). Rewriting that draw into an SVG <path> here would make the
+  // same layer switch between CSS div and inline SVG on alternating round trips depending on
+  // whether an anonymous wrapper chain happens to sit above the leaf, so leave it to the CSS path.
+  if (leaf->contents.size() == 2 && leaf->contents[0] != nullptr &&
+      (leaf->contents[0]->nodeType() == NodeType::Rectangle ||
+       leaf->contents[0]->nodeType() == NodeType::Ellipse) &&
+      leaf->contents[1] != nullptr && leaf->contents[1]->nodeType() == NodeType::Fill) {
     return false;
   }
   std::vector<PendingSVGDraw> draws = {};
@@ -3757,6 +3786,27 @@ void HTMLWriter::writeLayer(HTMLBuilder& out, const Layer* layer, float parentAl
       style += ';';
     }
     style += "overflow:hidden";
+  }
+  // A layer that paints nothing but a BackgroundBlurStyle (the shape an HTML import leaves for a
+  // `backdrop-filter` div) carries that blur on its own element: emitting an extra `inset:0`
+  // child div would re-import as one more wrapper layer on every round trip.
+  if (layer->contents.empty() && layer->children.empty() && layer->composition == nullptr &&
+      bakedTexture == nullptr && !needScrollRectWrapper && layer->mask == nullptr &&
+      layer->layout == LayoutMode::None && !isFlexItem) {
+    for (const auto* layerStyle : layer->styles) {
+      if (layerStyle != nullptr && layerStyle->nodeType() == NodeType::BackgroundBlurStyle &&
+          layerStyle->blendMode == BlendMode::Normal) {
+        auto blur = static_cast<const BackgroundBlurStyle*>(layerStyle);
+        float avg = (blur->blurX + blur->blurY) / 2.0f;
+        if (avg > 0) {
+          if (!style.empty()) {
+            style += ';';
+          }
+          style += "backdrop-filter:blur(" + CssFloatToString(avg) +
+                   "px);-webkit-backdrop-filter:blur(" + CssFloatToString(avg) + "px)";
+        }
+      }
+    }
   }
   out.openTag("div");
   // A Composition may be mounted more than once: each animated child Layer needs its own DOM id
