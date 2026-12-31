@@ -872,12 +872,12 @@ CLI_TEST(PAGXHtmlTest, MultipleDropShadowStylesUseOneFilterSource) {
   auto html = LoadAndConvert(
       ProjectPath::Absolute("resources/pagx_to_html/unit/drop_shadow_styles.pagx"), options);
   ASSERT_FALSE(html.empty());
-  size_t filterCount = 0;
-  for (size_t pos = 0; (pos = html.find("<filter ", pos)) != std::string::npos; pos++) {
-    filterCount++;
-  }
-  EXPECT_EQ(filterCount, static_cast<size_t>(1));
+  // Two uniform outer shadows on a rounded box are the canonical CSS box-shadow form (blur is
+  // 2 * sigma), so no SVG filter is emitted at all.
+  EXPECT_EQ(html.find("<filter "), std::string::npos);
   EXPECT_EQ(html.find(") url(#filter"), std::string::npos);
+  EXPECT_NE(html.find("box-shadow:0 5px 20px rgba(0,0,0,0.102), 0 5px 10px rgba(0,0,0,0.102)"),
+            std::string::npos);
 }
 
 CLI_TEST(PAGXHtmlTest, ParentDropShadowWithShadowedChildAvoidsWrapperFilter) {
@@ -895,7 +895,9 @@ CLI_TEST(PAGXHtmlTest, ParentDropShadowWithShadowedChildAvoidsWrapperFilter) {
   ASSERT_NE(tagEnd, std::string::npos);
   auto tag = html.substr(tagStart, tagEnd - tagStart);
   EXPECT_EQ(tag.find("filter:"), std::string::npos);
-  EXPECT_NE(html.find("box-shadow:0 5px 10px rgba(0,0,0,0.102)"), std::string::npos);
+  // CSS box-shadow blur-radius is 2 * sigma (the parent style has blurX/blurY = 10).
+  EXPECT_NE(html.find("box-shadow:0 5px 20px rgba(0,0,0,0.102)"), std::string::npos);
+  EXPECT_NE(html.find("box-shadow:0 2px 8px rgba(0,0,0,0.2)"), std::string::npos);
 }
 
 CLI_TEST(PAGXHtmlTest, LayerNesting) {

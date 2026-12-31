@@ -88,12 +88,20 @@ static std::string LayerStaticTransformCSS(const Layer* layer, const HTMLWriterC
   return LayerTransformCSS(layer);
 }
 
+// PAGX shadow styles store the Gaussian standard deviation (sigma), while CSS `box-shadow` takes a
+// blur-radius equal to 2 * sigma. Convert in one shared helper so the `box-shadow` and SVG
+// `feGaussianBlur` forms of the same DropShadowStyle describe the same blur.
+static float ShadowBlurRadiusFromSigma(float sigma) {
+  return sigma * 2.0f;
+}
+
 static void AppendBoxShadow(std::string* boxShadowValue, const DropShadowStyle* shadow) {
   if (!boxShadowValue->empty()) {
     *boxShadowValue += ", ";
   }
   *boxShadowValue += CssFloatToString(shadow->offsetX) + "px " + CssFloatToString(shadow->offsetY) +
-                     "px " + CssFloatToString(shadow->blurX) + "px " + ColorToRGBA(shadow->color);
+                     "px " + CssFloatToString(ShadowBlurRadiusFromSigma(shadow->blurX)) + "px " +
+                     ColorToRGBA(shadow->color);
 }
 
 // Sentinel large value used to seed min/max accumulators when computing axis-aligned bounds.
@@ -2346,27 +2354,11 @@ void HTMLWriter::applyLayerStylesAndFilters(const Layer* layer,
     }
   }
 
-  // A backdrop blur plus a sibling drop shadow must avoid a parent `filter`, which would isolate
-  // the backdrop sampled below. The box-shadow fallback is selected only when the fill contour is
-  // exactly the rounded border box.
-  bool hasBackdropBlurFill = false;
-  for (const auto* layerStyle : layer->styles) {
-    if (layerStyle->nodeType() == NodeType::BackgroundBlurStyle &&
-        layerStyle->blendMode == BlendMode::Normal) {
-      auto blur = static_cast<const BackgroundBlurStyle*>(layerStyle);
-      if ((blur->blurX + blur->blurY) * 0.5f > 0) {
-        hasBackdropBlurFill = true;
-        break;
-      }
-    }
-  }
-
   std::string boxShadowValue;
   std::string boxShadowBorderRadius;
   std::vector<PendingSiblingShadow> pendingSiblingShadows;
   if (bakedTexture == nullptr) {
     std::vector<const DropShadowStyle*> pendingFilterDropShadows;
-    bool hasNestedDomContent = !layer->children.empty() || layer->composition != nullptr;
 
     for (auto* layerStyle : layer->styles) {
       bool hasBlendMode = layerStyle->blendMode != BlendMode::Normal;
@@ -2387,26 +2379,14 @@ void HTMLWriter::applyLayerStylesAndFilters(const Layer* layer,
             pendingFilterDropShadows.clear();
           }
           state->belowStyles.push_back({NodeType::DropShadowStyle, layerStyle});
-        } else if (shadow->blurX == shadow->blurY && shadow->showBehindLayer &&
-                   hasBackdropBlurFill && boxShadowValue.empty()) {
+        } else if (!hasBlendMode && !shadow->showBehindLayer && shadow->blurX == shadow->blurY) {
+          // A clipped drop shadow needs its own box-shadow form so `overflow: hidden` does not
+          // clip it. Restrict that form to a rounded border-box fill whose blur axes match; the
+          // box-shadow CSS is the canonical emission for uniform outer shadows regardless of
+          // whether the layer happens to have DOM children, so the form does not flip between
+          // rounds as child layers come and go.
           std::string radius = LayerBoxShadowBorderRadius(layer);
           if (!radius.empty()) {
-            if (!pendingFilterDropShadows.empty()) {
-              std::string filterRef = emitDropShadowFilterDef(pendingFilterDropShadows);
-              if (!filterValues.empty()) filterValues += ' ';
-              filterValues += filterRef;
-              pendingFilterDropShadows.clear();
-            }
-            AppendBoxShadow(&boxShadowValue, shadow);
-            boxShadowBorderRadius = radius;
-            suppressGroupOpacity = true;
-            continue;
-          }
-        }
-        if (!hasBlendMode && !shadow->showBehindLayer && shadow->blurX == shadow->blurY &&
-            hasNestedDomContent) {
-          std::string radius = LayerBoxShadowBorderRadius(layer);
-          if (!radius.empty() && FindLayerShadowShape(layer).valid) {
             if (!pendingFilterDropShadows.empty()) {
               std::string filterRef = emitDropShadowFilterDef(pendingFilterDropShadows);
               if (!filterValues.empty()) filterValues += ' ';
@@ -2419,8 +2399,7 @@ void HTMLWriter::applyLayerStylesAndFilters(const Layer* layer,
             }
             continue;
           }
-        }
-        if (!hasBlendMode && shadow->showBehindLayer) {
+        } else if (!hasBlendMode && shadow->showBehindLayer) {
           ShadowShape shape = FindLayerShadowShape(layer);
           if (shape.valid) {
             if (!pendingFilterDropShadows.empty()) {
@@ -3757,6 +3736,43 @@ void HTMLWriter::writeLayer(HTMLBuilder& out, const Layer* layer, float parentAl
       style += ';';
     }
     style += "overflow:hidden";
+  }
+  // A style-only layer carrying a BackgroundBlurStyle (the nested backdrop host the importer
+  // builds when a backdrop-filter lands on an element child of a clipped layer) paints nothing
+  // of its own: the backdrop-filter div writeLayerContent would emit IS the layer's box. Fold the
+  // layer div and the backdrop div into one tag so repeated round trips do not nest one wrapper
+  // per pass.
+  if (bakedTexture == nullptr && layer->contents.empty() && layer->children.empty() &&
+      layer->composition == nullptr && layer->filters.empty() && layer->mask == nullptr &&
+      layer->id.empty() && layer->name.empty() && layer->customData.empty() &&
+      layer->styles.size() == 1 && _ctx->animation.elementIds.count(layer) == 0 &&
+      _ctx->animation.visibleLayers.count(layer) == 0 &&
+      style.find("backdrop-filter") == std::string::npos &&
+      style.find("filter:") == std::string::npos) {
+    for (auto* layerStyle : layer->styles) {
+      if (layerStyle == nullptr || layerStyle->nodeType() != NodeType::BackgroundBlurStyle ||
+          layerStyle->blendMode != BlendMode::Normal) {
+        continue;
+      }
+      auto blur = static_cast<const BackgroundBlurStyle*>(layerStyle);
+      float avg = (blur->blurX + blur->blurY) * 0.5f;
+      if (avg <= 0) {
+        continue;
+      }
+      if (!style.empty()) {
+        style += ';';
+      }
+      style += "inset:0;backdrop-filter:blur(" + CssFloatToString(avg) +
+               "px);-webkit-backdrop-filter:blur(" + CssFloatToString(avg) + "px)" +
+               ClipPathFromContents(layer);
+      if (childDistribute && layerAlpha < 1.0f) {
+        style += ";opacity:" + CssFloatToString(layerAlpha);
+      }
+      out.openTag("div");
+      out.addAttr("style", style);
+      out.closeTagSelfClosing();
+      return;
+    }
   }
   out.openTag("div");
   // A Composition may be mounted more than once: each animated child Layer needs its own DOM id
