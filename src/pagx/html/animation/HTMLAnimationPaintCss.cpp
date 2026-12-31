@@ -147,6 +147,20 @@ void EmitGradientCssAtFrame(const BundleChannelSet& chSet, const std::string& ta
     return;
   }
   auto type = chSet.gradientTarget->nodeType();
+  // A `matrix` channel drives the gradient's whole local transform (center / points / radius). CSS
+  // maps a `transform` on the gradient element onto gradientTransform, which applies to those
+  // local parameters the same way PAGX's matrix does.
+  if (chSet.gradMatrixCh != nullptr &&
+      (tagName == "lineargradient" || tagName == "radialgradient")) {
+    Matrix identity = {};
+    auto matrix = EvalMatrixChannel(chSet, chSet.gradMatrixCh, t, identity);
+    std::string transform = "matrix(" + CssFloatToString(matrix.a) + "," +
+                            CssFloatToString(matrix.b) + "," + CssFloatToString(matrix.c) + "," +
+                            CssFloatToString(matrix.d) + "," + CssFloatToString(matrix.tx) + "," +
+                            CssFloatToString(matrix.ty) + ")";
+    AppendCssDecl(decls, "transform", transform);
+    return;
+  }
   if (type == NodeType::LinearGradient && tagName == "lineargradient") {
     auto* g = static_cast<const LinearGradient*>(chSet.gradientTarget);
     // The def keeps objectBoundingBox units for a single-shape fill, so both the attributes and the

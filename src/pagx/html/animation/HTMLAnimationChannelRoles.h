@@ -103,6 +103,10 @@ enum class TargetChannelRole {
   GradientCenterX,
   GradientCenterY,
   GradientRadius,
+  // A gradient's `matrix` channel: the whole transform of the gradient's local parameters. CSS
+  // applies it to the gradient element as a `transform` (mapped onto gradientTransform), the same
+  // way the geometry channels above animate `center` / `radius` through a transform.
+  GradientMatrix,
   // Colour of a gradient's <stop>: `stop-color` is a CSS property on that element.
   StopColor,
   // A synthetic bold is drawn by stroking the glyph outline, so the animated form is a stroke width

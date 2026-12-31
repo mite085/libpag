@@ -1122,14 +1122,14 @@ PAG_TEST(PAGXHTMLImporterTest, LinearGradientAngleConversion) {
   ASSERT_NE(fill, nullptr);
   auto* lg = As<pagx::LinearGradient>(fill->color);
   ASSERT_NE(lg, nullptr);
-  // CSS 90deg (to right) maps to PAGX 0° (along +X axis). With a concrete 50x50 box the gradient
-  // line is resolved in absolute pixel space with fitsToGeometry=false: startPoint(0, 25) →
-  // endPoint(50, 25), spanning the box width centred vertically.
-  EXPECT_FALSE(lg->fitsToGeometry);
+  // CSS 90deg (to right) maps to PAGX 0° (along +X axis). A square box is isotropic under the
+  // default fitsToGeometry=true model, so the line is kept in the normalised (0..1) space:
+  // startPoint(0, 0.5) -> endPoint(1, 0.5), spanning the box width at its vertical centre.
+  EXPECT_TRUE(lg->fitsToGeometry);
   EXPECT_TRUE(NearlyEqual(lg->startPoint.x, 0.0f, 0.005f));
-  EXPECT_TRUE(NearlyEqual(lg->startPoint.y, 25.0f, 0.005f));
-  EXPECT_TRUE(NearlyEqual(lg->endPoint.x, 50.0f, 0.005f));
-  EXPECT_TRUE(NearlyEqual(lg->endPoint.y, 25.0f, 0.005f));
+  EXPECT_TRUE(NearlyEqual(lg->startPoint.y, 0.5f, 0.005f));
+  EXPECT_TRUE(NearlyEqual(lg->endPoint.x, 1.0f, 0.005f));
+  EXPECT_TRUE(NearlyEqual(lg->endPoint.y, 0.5f, 0.005f));
   ASSERT_EQ(lg->colorStops.size(), 2u);
   EXPECT_TRUE(ColorNear(lg->colorStops.front()->color, HexColor(0xFF0000)));
   EXPECT_TRUE(ColorNear(lg->colorStops.back()->color, HexColor(0x0000FF)));
@@ -12030,11 +12030,13 @@ PAG_TEST(PAGXHTMLImporterTest, MaskImageLinearGradientAppliesMaskPosition) {
   auto* masked = doc->layers.front()->children.front();
   ASSERT_NE(masked->mask, nullptr);
   // The gradient's own geometry is computed for the 100x100 tile rather than the whole element.
+  // The tile is square, so the normalised (fitsToGeometry=true) form of the line spans 0..1.
   auto* fill = FindElementOfType<pagx::Fill>(masked->mask);
   ASSERT_NE(fill, nullptr);
   auto* gradient = As<pagx::LinearGradient>(fill->color);
   ASSERT_NE(gradient, nullptr);
-  EXPECT_TRUE(NearlyEqual(gradient->endPoint.x, 100.0f, 0.01f));
+  EXPECT_TRUE(gradient->fitsToGeometry);
+  EXPECT_TRUE(NearlyEqual(gradient->endPoint.x, 1.0f, 0.01f));
   EXPECT_TRUE(NearlyEqual(masked->mask->matrix.tx, 50.0f, 0.01f));
   EXPECT_TRUE(NearlyEqual(masked->mask->matrix.ty, 0.0f, 0.01f));
 }

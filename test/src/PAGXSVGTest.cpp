@@ -8669,12 +8669,14 @@ PAGX_TEST(PAGXSVGTest, SVGImport_TspanOnlyGradientKeepsReference) {
     }
   }
   ASSERT_NE(gradient, nullptr) << "tspan-only gradient must survive as a LinearGradient fill";
-  // The gradient resolves against the <text> box estimate; a zero-size box would put both points on
-  // top of each other and render as a single colour.
+  // objectBoundingBox gradients stay in the normalised (0,0)-(1,1) space (fitsToGeometry=true), so
+  // the authored x1=0 -> x2=1 line is preserved verbatim and each glyph box applies it.
+  EXPECT_TRUE(gradient->fitsToGeometry);
   const float span = std::abs(gradient->endPoint.x - gradient->startPoint.x) +
                      std::abs(gradient->endPoint.y - gradient->startPoint.y);
-  EXPECT_GT(span, 1.0f);
-  EXPECT_NEAR(gradient->startPoint.x, 10.0f, 1.0f);
+  EXPECT_GT(span, 0.5f);
+  EXPECT_NEAR(gradient->startPoint.x, 0.0f, 1e-3f);
+  EXPECT_NEAR(gradient->endPoint.x, 1.0f, 1e-3f);
 }
 
 /**
@@ -8981,9 +8983,12 @@ PAGX_TEST(PAGXSVGTest, SVGImport_TextBoundsCountsCodePointsAndAnchor) {
     }
   }
   ASSERT_NE(gradient, nullptr);
-  // Four full-width glyphs at 20px = 80 wide, centred on x=100 → the box starts at 60.
-  EXPECT_NEAR(gradient->startPoint.x, 60.0f, 2.0f);
-  EXPECT_NEAR(gradient->endPoint.x - gradient->startPoint.x, 80.0f, 3.0f);
+  // The default linearGradient (x1=0->x2=1) lives in the normalised (0..1) objectBoundingBox space,
+  // which the text box applies at paint time. Four full-width glyphs at 20px = 80 wide centred on
+  // x=100 gives that box start 60 — the gradient parameters stay the authored 0 -> 1.
+  EXPECT_TRUE(gradient->fitsToGeometry);
+  EXPECT_NEAR(gradient->startPoint.x, 0.0f, 1e-3f);
+  EXPECT_NEAR(gradient->endPoint.x - gradient->startPoint.x, 1.0f, 1e-3f);
 }
 
 /**

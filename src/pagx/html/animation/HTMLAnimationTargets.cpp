@@ -288,8 +288,12 @@ void PreparePaintTarget(TargetResolver& resolver, Node* targetNode, const Animat
     }
     if (hasGradientChannel) {
       // The gradient element is written while the body is emitted, so the id has to exist by then;
-      // the def emitter picks it up from this map.
-      std::string id = GenerateUnusedNodeId(resolver.doc, resolver.ctx, "gradAnim");
+      // the def emitter picks it up from this map. Keep the gradient's authored id when it has one:
+      // that is the identifier the animation targets, and renaming it every round made the HTML
+      // gradient id (and the keyframes name derived from it) flip between generations.
+      std::string id = !targetNode->id.empty()
+                           ? targetNode->id
+                           : GenerateUnusedNodeId(resolver.doc, resolver.ctx, "gradAnim");
       resolver.ctx.animation.gradientIds[targetNode] = id;
       resolver.ctx.animation.elementIds[targetNode] = id;
     }

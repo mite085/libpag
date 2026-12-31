@@ -598,6 +598,20 @@ LinearGradient* HTMLValueParser::parseLinearGradient(const std::string& value, f
   }
 
   auto grad = _document->makeNode<LinearGradient>();
+  // A CSS gradient line runs perpendicular to its angle and spans the box, while PAGX's
+  // fitsToGeometry=true model scales a normalised line by the box size per axis. On a square box
+  // the two agree, so keep the compact normalised definition there; on a non-square (or unknown)
+  // box the pixel-space line is the only exact form and is resolved below.
+  bool squareBox = boxKnown && std::abs(boxWidth - boxHeight) <= std::abs(boxWidth) * 1e-4f + 1e-4f;
+  if (squareBox) {
+    grad->startPoint = {0.5f - dirX * lineLength * 0.5f / boxWidth,
+                        0.5f - dirY * lineLength * 0.5f / boxWidth};
+    grad->endPoint = {0.5f + dirX * lineLength * 0.5f / boxWidth,
+                      0.5f + dirY * lineLength * 0.5f / boxWidth};
+    grad->fitsToGeometry = true;
+    emitColorStops(grad->colorStops, stops);
+    return grad;
+  }
   if (!boxKnown) {
     // Box size unknown (e.g. a text fill, or an unsized box): fall back to the geometry-normalised
     // (0,0)-(1,1) space. The gradient line spans a fixed unit half-length through the center, which
@@ -1073,18 +1087,22 @@ void HTMLValueParser::parseRadialDescriptor(const std::string& descriptor, float
   if (!sizeTokens.empty() && boxWidth > 0) {
     float radius = resolveRadialLength(sizeTokens[0], boxWidth);
     if (!std::isnan(radius)) {
-      // CSS `radial-gradient(<rx> <ry> ...)` is an ellipse: the y-axis radius resolves against
-      // boxHeight. PAGX's RadialGradient carries a single normalised radius (scaled by the box's
-      // width and height independently), so approximate the ellipse with the geometric mean of
-      // the two normalised radii — the coverage area (and therefore colour saturation) stays
-      // close to the authored ellipse on both axes.
+      // CSS `radial-gradient(<rx> <ry> ...)` is an ellipse: the x radius resolves against the
+      // box width and the y radius against the box height. PAGX's fitsToGeometry=true model
+      // scales one normalised radius by the box's width and height independently, so the two
+      // normalised radii are already the matching (rx/boxWidth, ry/boxHeight) pair. A mismatched
+      // pair cannot be represented by the single scalar: keep the x radius and say so. Never
+      // fold it to a mean, which silently turns the authored ellipse into a different shape.
       if (sizeTokens.size() > 1 && boxHeight > 0) {
         float ry = resolveRadialLength(sizeTokens[1], boxHeight);
-        if (!std::isnan(ry)) {
-          radius = std::sqrt(radius * ry);
-        } else {
+        if (std::isnan(ry)) {
           _diagnostics.warn("html: radial-gradient size '" + sizeTokens[1] +
                             "' not supported; using the x radius");
+        } else if (std::abs(ry - radius) > 1e-3f) {
+          _diagnostics.warn(
+              "html: radial-gradient ellipse radii '" + sizeTokens[0] + " " + sizeTokens[1] +
+              "' have different normalised extents; PAGX RadialGradient keeps one radius, using '" +
+              sizeTokens[0] + "'");
         }
       }
       grad->radius = radius;
