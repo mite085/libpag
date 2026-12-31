@@ -89,12 +89,19 @@ static float GradientStopPercent(float t) {
 
 std::string HTMLWriter::buildLinearGradientCSS(const LinearGradient* g, float boxLeft, float boxTop,
                                                float boxWidth, float boxHeight) {
+  // CSS `linear-gradient(angle)` scans perpendicular to the angle, while PAGX fitsToGeometry=true
+  // scales the normalised line by the box size (non-uniformly on a non-square box), which tilts
+  // the equal-colour lines. Only SVG objectBoundingBox reproduces that geometry exactly.
+  if (g->fitsToGeometry && !(FloatNearlyZero(boxWidth - boxHeight))) {
+    return {};
+  }
   if (!g->matrix.isIdentity()) {
     bool hasTranslation = !FloatNearlyZero(g->matrix.tx) || !FloatNearlyZero(g->matrix.ty);
     float sx = std::sqrt(g->matrix.a * g->matrix.a + g->matrix.b * g->matrix.b);
     float sy = std::sqrt(g->matrix.c * g->matrix.c + g->matrix.d * g->matrix.d);
     bool hasScale = !FloatNearlyZero(sx - 1.0f) || !FloatNearlyZero(sy - 1.0f);
-    if (hasTranslation || hasScale) {
+    bool hasRotation = !FloatNearlyZero(g->matrix.b) || !FloatNearlyZero(g->matrix.c);
+    if (hasTranslation || hasScale || hasRotation) {
       return {};
     }
   }
@@ -103,6 +110,18 @@ std::string HTMLWriter::buildLinearGradientCSS(const LinearGradient* g, float bo
   Point e = MapGradientPoint(g->matrix.mapPoint(g->endPoint), g->fitsToGeometry, boxLeft, boxTop,
                              boxWidth, boxHeight);
   float ang = std::atan2(e.y - s.y, e.x - s.x) * 180.0f / static_cast<float>(M_PI) + 90.0f;
+  // Normalise into [0, 360) so the same direction always exports the same CSS number.
+  while (ang < 0.0f) {
+    ang += 360.0f;
+  }
+  while (ang >= 360.0f) {
+    ang -= 360.0f;
+  }
+  if (FloatNearlyEqual(ang, 0.0f)) {
+    ang = 0.0f;
+  } else if (FloatNearlyEqual(ang, 180.0f, 1e-3f)) {
+    ang = 180.0f;
+  }
 
   if (boxWidth > 0 && boxHeight > 0 && !g->colorStops.empty()) {
     float angleRad = ang * static_cast<float>(M_PI) / 180.0f;
@@ -177,21 +196,31 @@ std::string HTMLWriter::buildRadialGradientCSS(const RadialGradient* g, float bo
   float sy = std::sqrt(g->matrix.c * g->matrix.c + g->matrix.d * g->matrix.d);
   bool hasRotation = !FloatNearlyZero(g->matrix.b) || !FloatNearlyZero(g->matrix.c);
   bool nonUniformScale = !FloatNearlyZero(sx - sy);
-  if (hasRotation && nonUniformScale) {
+  // A CSS radial-gradient's ending shape is an ellipse (or circle) whose axes stay on x / y, and
+  // it has no translation; a rotated or translated gradient must stay on the SVG path.
+  if (hasRotation || !FloatNearlyZero(g->matrix.tx) || !FloatNearlyZero(g->matrix.ty)) {
     return {};
   }
-  Point c = MapGradientPoint(g->matrix.mapPoint(g->center), g->fitsToGeometry, boxLeft, boxTop,
-                             boxWidth, boxHeight);
-  c.x -= boxLeft;
-  c.y -= boxTop;
   float rx = g->radius * sx;
   float ry = g->radius * (nonUniformScale ? sy : sx);
   if (g->fitsToGeometry && boxWidth > 0 && boxHeight > 0) {
     rx = g->radius * boxWidth * sx;
     ry = g->radius * boxHeight * (nonUniformScale ? sy : sx);
   }
-  if (nonUniformScale || (g->fitsToGeometry && boxWidth > 0 && boxHeight > 0 &&
-                          !FloatNearlyZero(boxWidth - boxHeight))) {
+  // A pixel-space radial gradient (fitsToGeometry=false) on a non-square box keeps PAGX's
+  // isotropic pixel circle; CSS can only express that as an ellipse whose px radii would need a
+  // box-fitted rescale that the importer cannot round-trip. Leave it to the SVG userSpaceOnUse
+  // form, which is exact (see renderCSSDiv).
+  if (!g->fitsToGeometry && !FloatNearlyZero(boxWidth - boxHeight)) {
+    return {};
+  }
+  Point c = MapGradientPoint(g->matrix.mapPoint(g->center), g->fitsToGeometry, boxLeft, boxTop,
+                             boxWidth, boxHeight);
+  c.x -= boxLeft;
+  c.y -= boxTop;
+  // The PAGX radius is a scalar that reaches the bounding box along each axis when
+  // fitsToGeometry=true, so the two px radii differ exactly as the box's width and height differ.
+  if (nonUniformScale || !FloatNearlyZero(rx - ry)) {
     return "radial-gradient(ellipse " + CssFloatToString(rx) + "px " + CssFloatToString(ry) +
            "px at " + CssFloatToString(c.x) + "px " + CssFloatToString(c.y) + "px," +
            CSSStops(g->colorStops) + ")";
@@ -587,33 +616,33 @@ void HTMLWriter::writeSVGGradientDef(const ColorSource* src, const std::string& 
 void HTMLWriter::writeSVGGradientDefInto(HTMLBuilder& builder, const ColorSource* src,
                                          const std::string& id, float bboxX, float bboxY,
                                          float bboxW, float bboxH) {
-  // When fitsToGeometry=true and a valid bounding box is supplied, convert the normalised
-  // [0,1] gradient coordinates to userSpaceOnUse pixel coordinates. This is required when the
-  // gradient fill is shared across multiple SVG <path> elements (e.g. GlyphRun glyphs) because
-  // SVG applies objectBoundingBox independently to each element, making every glyph produce its
-  // own gradient instead of a single sweep across the whole text block.
-  bool resolveToUserSpace = bboxW > 0 && bboxH > 0;
+  // The gradient's own parameters are always emitted in their authored coordinate space: a
+  // fitsToGeometry=true gradient uses normalised (0..1) coordinates, which is exactly SVG's
+  // objectBoundingBox mode, and a fitsToGeometry=false gradient already stores pixel coordinates in
+  // the parent container's space, which is SVG's userSpaceOnUse mode. Rewriting either space into
+  // the other requires per-usage geometry bounds; a shared fill (GlyphRun, multi-shape group)
+  // would otherwise be fitted to a single geometry, and a round-trip through objectBoundingBox
+  // would silently turn a normalised gradient into a pixel-space one. The caller-supplied bbox is
+  // kept by the signature for the callers that describe the painted box, but the definition no
+  // longer depends on it.
+  (void)bboxX;
+  (void)bboxY;
+  (void)bboxW;
+  (void)bboxH;
   if (src->nodeType() == NodeType::LinearGradient) {
     auto g = static_cast<const LinearGradient*>(src);
     builder.openTag("linearGradient");
     builder.addAttr("id", id);
-    if (g->fitsToGeometry && resolveToUserSpace) {
-      // Map normalised [0,1] coords into the caller-supplied pixel bounding box.
-      builder.addAttr("x1", CssFloatToString(bboxX + g->startPoint.x * bboxW));
-      builder.addAttr("y1", CssFloatToString(bboxY + g->startPoint.y * bboxH));
-      builder.addAttr("x2", CssFloatToString(bboxX + g->endPoint.x * bboxW));
-      builder.addAttr("y2", CssFloatToString(bboxY + g->endPoint.y * bboxH));
-      builder.addAttr("gradientUnits", "userSpaceOnUse");
-    } else {
-      builder.addAttr("x1", CssFloatToString(g->startPoint.x));
-      builder.addAttr("y1", CssFloatToString(g->startPoint.y));
-      builder.addAttr("x2", CssFloatToString(g->endPoint.x));
-      builder.addAttr("y2", CssFloatToString(g->endPoint.y));
-      // fitsToGeometry maps to SVG objectBoundingBox (coords in [0,1] of the filled shape's
-      // bbox); fitsToGeometry=false keeps the legacy userSpaceOnUse semantics for pixel-space
-      // gradient parameters shared across multiple geometries.
-      builder.addAttr("gradientUnits", g->fitsToGeometry ? "objectBoundingBox" : "userSpaceOnUse");
-    }
+    builder.addAttr("x1", CssFloatToString(g->startPoint.x));
+    builder.addAttr("y1", CssFloatToString(g->startPoint.y));
+    builder.addAttr("x2", CssFloatToString(g->endPoint.x));
+    builder.addAttr("y2", CssFloatToString(g->endPoint.y));
+    // fitsToGeometry maps to SVG objectBoundingBox (coords in [0,1] of the filled shape's
+    // bbox); fitsToGeometry=false keeps the legacy userSpaceOnUse semantics for pixel-space
+    // gradient parameters shared across multiple geometries.
+    builder.addAttr("gradientUnits", g->fitsToGeometry ? "objectBoundingBox" : "userSpaceOnUse");
+    // PAGX applies `matrix` to the gradient's local parameters, which is SVG's gradientTransform
+    // convention applied to objectBoundingBox coordinates.
     if (!g->matrix.isIdentity()) {
       builder.addAttr("gradientTransform", MatrixToCSS(g->matrix));
     }
@@ -636,18 +665,10 @@ void HTMLWriter::writeSVGGradientDefInto(HTMLBuilder& builder, const ColorSource
     auto g = static_cast<const RadialGradient*>(src);
     builder.openTag("radialGradient");
     builder.addAttr("id", id);
-    if (g->fitsToGeometry && resolveToUserSpace) {
-      // Map normalised centre and radius into pixel space.
-      builder.addAttr("cx", CssFloatToString(bboxX + g->center.x * bboxW));
-      builder.addAttr("cy", CssFloatToString(bboxY + g->center.y * bboxH));
-      builder.addAttr("r", CssFloatToString(g->radius * std::min(bboxW, bboxH)));
-      builder.addAttr("gradientUnits", "userSpaceOnUse");
-    } else {
-      builder.addAttr("cx", CssFloatToString(g->center.x));
-      builder.addAttr("cy", CssFloatToString(g->center.y));
-      builder.addAttr("r", CssFloatToString(g->radius));
-      builder.addAttr("gradientUnits", g->fitsToGeometry ? "objectBoundingBox" : "userSpaceOnUse");
-    }
+    builder.addAttr("cx", CssFloatToString(g->center.x));
+    builder.addAttr("cy", CssFloatToString(g->center.y));
+    builder.addAttr("r", CssFloatToString(g->radius));
+    builder.addAttr("gradientUnits", g->fitsToGeometry ? "objectBoundingBox" : "userSpaceOnUse");
     if (!g->matrix.isIdentity()) {
       builder.addAttr("gradientTransform", MatrixToCSS(g->matrix));
     }

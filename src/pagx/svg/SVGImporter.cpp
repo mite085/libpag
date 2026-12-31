@@ -1764,6 +1764,7 @@ Element* SVGParserContext::convertImage(const std::shared_ptr<DOMNode>& element)
 }
 LinearGradient* SVGParserContext::convertLinearGradient(const std::shared_ptr<DOMNode>& element,
                                                         const Rect& shapeBounds) {
+  (void)shapeBounds;
   auto gradient = _document->makeNode<LinearGradient>();
 
   gradient->id = getAttribute(element, "id");
@@ -1783,19 +1784,21 @@ LinearGradient* SVGParserContext::convertLinearGradient(const std::shared_ptr<DO
   std::string gradientTransform = getAttribute(element, "gradientTransform");
   Matrix transformMatrix = MatrixFromSVGTransform(gradientTransform);
 
-  Point start = useObjectBoundingBox ? Point{shapeBounds.x + x1 * shapeBounds.width,
-                                             shapeBounds.y + y1 * shapeBounds.height}
-                                     : Point{x1, y1};
-  Point end = useObjectBoundingBox ? Point{shapeBounds.x + x2 * shapeBounds.width,
-                                           shapeBounds.y + y2 * shapeBounds.height}
-                                   : Point{x2, y2};
-  gradient->startPoint = transformMatrix.mapPoint(start);
-  gradient->endPoint = transformMatrix.mapPoint(end);
-
-  // SVG gradients are already resolved into absolute coordinates above (the parent container's
-  // (Layer or Group) coordinate space in PAGX), so disable per-geometry fitting instead of
-  // using the default normalized 0-1 space.
-  gradient->fitsToGeometry = false;
+  // PAGX's fitsToGeometry=true model is exactly SVG's objectBoundingBox: the normalised (0..1)
+  // coordinates are scaled by the geometry's bounding box at paint time. Keep the parameters in
+  // that normalised space instead of baking the referencing shape's pixel bounds into them, so a
+  // gradient shared by several shapes (or re-exported to HTML/SVG) keeps the same definition
+  // across round trips. userSpaceOnUse coordinates are already absolute pixels in the parent
+  // container's space, so fitsToGeometry=false.
+  gradient->fitsToGeometry = useObjectBoundingBox;
+  gradient->startPoint = Point{x1, y1};
+  gradient->endPoint = Point{x2, y2};
+  // PAGX applies `matrix` to the gradient's local parameters (the same convention as SVG's
+  // gradientTransform), so keep the SVG transform in that field instead of folding it into the
+  // endpoints: a fold would lose the matrix for anything that re-exports the definition.
+  if (!transformMatrix.isIdentity()) {
+    gradient->matrix = transformMatrix;
+  }
 
   // Parse stops.
   parseGradientStops(element, gradient->colorStops);
@@ -1804,6 +1807,7 @@ LinearGradient* SVGParserContext::convertLinearGradient(const std::shared_ptr<DO
 }
 RadialGradient* SVGParserContext::convertRadialGradient(const std::shared_ptr<DOMNode>& element,
                                                         const Rect& shapeBounds) {
+  (void)shapeBounds;
   auto gradient = _document->makeNode<RadialGradient>();
 
   gradient->id = getAttribute(element, "id");
@@ -1821,26 +1825,19 @@ RadialGradient* SVGParserContext::convertRadialGradient(const std::shared_ptr<DO
   std::string gradientTransform = getAttribute(element, "gradientTransform");
   Matrix transformMatrix = MatrixFromSVGTransform(gradientTransform);
 
-  if (useObjectBoundingBox) {
-    // For objectBoundingBox, convert normalized coordinates to actual coordinates.
-    gradient->center = {shapeBounds.x + cx * shapeBounds.width,
-                        shapeBounds.y + cy * shapeBounds.height};
-    // Radius is scaled by the average of width and height.
-    gradient->radius = r * (shapeBounds.width + shapeBounds.height) / 2.0f;
-  } else {
-    // For userSpaceOnUse, coordinates are in user space.
-    gradient->center = {cx, cy};
-    gradient->radius = r;
-  }
-
+  // PAGX's fitsToGeometry=true scales the normalised centre by the geometry box per axis and the
+  // scalar radius reaches the box along each axis, which is exactly SVG's objectBoundingBox
+  // ellipse. Keep the normalised parameters instead of converting to an isotropic pixel circle.
+  // userSpaceOnUse coordinates are already in user space (fitsToGeometry=false).
+  gradient->fitsToGeometry = useObjectBoundingBox;
+  gradient->center = Point{cx, cy};
+  gradient->radius = r;
+  // PAGX applies `matrix` to the gradient's local parameters (the same convention as SVG's
+  // gradientTransform), so keep the SVG transform in that field instead of folding it into the
+  // centre.
   if (!transformMatrix.isIdentity()) {
     gradient->matrix = transformMatrix;
   }
-
-  // SVG gradients are already resolved into absolute coordinates above (the parent container's
-  // (Layer or Group) coordinate space in PAGX), so disable per-geometry fitting instead of
-  // using the default normalized 0-1 space.
-  gradient->fitsToGeometry = false;
 
   // Parse stops.
   parseGradientStops(element, gradient->colorStops);
@@ -3564,21 +3561,21 @@ ColorSource* SVGParserContext::getColorSourceForRef(const std::string& refId,
     refCount = countIt->second;
   }
 
-  // Don't cache gradients/patterns that use objectBoundingBox units, because their coordinates
-  // depend on the referencing shape's bounds and differ for each usage.
-  if (refCount > 1) {
-    std::string unitsAttr;
-    if (defName == "linearGradient" || defName == "radialGradient") {
-      unitsAttr = getAttribute(defNode, "gradientUnits", "objectBoundingBox");
-    } else if (defName == "pattern") {
-      unitsAttr = getAttribute(defNode, "patternUnits", "objectBoundingBox");
-    }
+  // Gradients in objectBoundingBox units now keep their normalised parameters directly (PAGX's
+  // fitsToGeometry=true applies each shape's box at paint time), so they are safe to share and
+  // cache like userSpaceOnUse ones. Patterns in objectBoundingBox units still depend on the
+  // referencing shape's bounds and must stay per-usage.
+  if (refCount > 1 && defName == "pattern") {
+    std::string unitsAttr = getAttribute(defNode, "patternUnits", "objectBoundingBox");
     if (unitsAttr == "objectBoundingBox") {
       refCount = 1;
     }
   }
 
-  // If refCount > 1, check if we already created a resource for this ref.
+  // Reuse one shared gradient node across every referencing shape when the definition does not
+  // depend on the shape's own bounds (userSpaceOnUse, or objectBoundingBox when it is expressible
+  // in PAGX's per-geometry fitting model). That keeps all usages pointing at one resource node so
+  // the authored id is not duplicated and repeated exports stay stable.
   if (refCount > 1) {
     auto cacheIt = _colorSourceCache.find(refId);
     if (cacheIt != _colorSourceCache.end()) {
@@ -3602,11 +3599,19 @@ ColorSource* SVGParserContext::getColorSourceForRef(const std::string& refId,
 
   parseCustomData(defNode, colorSource);
 
+  // Keep the authored gradient id on the node: an animation may target it by name (both the SVG
+  // importer and the HTML importer mint ids from the authored `id`), and a single-use gradient
+  // referenced only from its own fill loses that handle if the id is cleared.
   if (refCount > 1) {
-    colorSource->id = generateColorSourceId();
+    if (colorSource->id.empty()) {
+      colorSource->id = generateColorSourceId();
+    }
     _colorSourceCache[refId] = colorSource;
-  } else {
-    colorSource->id.clear();
+  } else if (colorSource->id.empty()) {
+    // A definition that is re-converted for every usage (an objectBoundingBox pattern) must not
+    // publish the same authored id twice: that would be a duplicate node id. Only the first usage
+    // keeps it, later ones get a fresh generated id so the document stays legal.
+    colorSource->id = generateColorSourceId();
   }
   return colorSource;
 }

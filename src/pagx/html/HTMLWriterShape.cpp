@@ -1462,6 +1462,26 @@ void HTMLWriter::applySVGStroke(HTMLBuilder& out, const Stroke* stroke, float pa
 // HTMLWriter – geometry rendering
 //==============================================================================
 
+// A pixel-space radial gradient on a square box (fitsToGeometry=false) is emitted as a CSS
+// radial-gradient whose box is the gradient's own bounding square. The painted shape is rescaled
+// by a CSS transform so its box spans that square, which keeps the gradient circle isotropic in
+// pixels exactly like tgfx's shader. Returns false when the box is not square (there is no lossless
+// CSS ellipse form then).
+static bool canCSSPixelRadial(const RadialGradient* g, bool bboxNonSquare) {
+  if (g == nullptr || bboxNonSquare) {
+    return false;
+  }
+  if (!FloatNearlyZero(g->matrix.tx) || !FloatNearlyZero(g->matrix.ty)) {
+    return false;
+  }
+  float sx = std::sqrt(g->matrix.a * g->matrix.a + g->matrix.b * g->matrix.b);
+  float sy = std::sqrt(g->matrix.c * g->matrix.c + g->matrix.d * g->matrix.d);
+  if (!FloatNearlyZero(g->matrix.b) || !FloatNearlyZero(g->matrix.c)) {
+    return false;
+  }
+  return FloatNearlyZero(sx - sy);
+}
+
 bool HTMLWriter::canCSS(const std::vector<GeoInfo>& geos, const Fill* fill, const Stroke* stroke,
                         bool hasTrim, bool hasMerge) {
   if (hasTrim || hasMerge || geos.size() != 1) {
@@ -1496,9 +1516,9 @@ bool HTMLWriter::canCSS(const std::vector<GeoInfo>& geos, const Fill* fill, cons
       }
     }
   }
-  // A gradient the animation pass drives needs its SVG definition: the CSS `background` shorthand is
-  // one opaque string, so an animated centre / radius / stop colour has nowhere to land (a radial
-  // gradient silently lost both its position and its colour animation that way).
+  // A linear gradient's CSS form is exact only for axis-aligned gradients: a CSS `linear-gradient`
+  // scans perpendicular to its angle, while PAGX fitsToGeometry=true scales the normalised line by
+  // the box size, which tilts equal-colour lines on a non-square box. Keep those on SVG.
   if (fill != nullptr && fill->color != nullptr) {
     if (_ctx->animation.gradientIds.count(fill->color) > 0) {
       return false;
@@ -1555,11 +1575,24 @@ bool HTMLWriter::canCSS(const std::vector<GeoInfo>& geos, const Fill* fill, cons
         return false;
       }
       if (g->fitsToGeometry && bboxNonSquare) {
+        // The gradient line is authored in normalised (0..1) space and the box scales x and y
+        // independently, so equal-colour lines are tilted unless the box is square. CSS can only
+        // express the pixel-space (perpendicular) form, so keep the SVG objectBoundingBox form
+        // for the exact geometry.
+        return false;
+      }
+      // A degenerate line (both endpoints coincide) cannot be expressed as a CSS gradient; let
+      // the SVG path draw it (it will render nothing, matching the empty PAGX line).
+      if (FloatNearlyZero(g->endPoint.x - g->startPoint.x) &&
+          FloatNearlyZero(g->endPoint.y - g->startPoint.y)) {
         return false;
       }
     }
     if (fill->color && fill->color->nodeType() == NodeType::RadialGradient) {
       auto g = static_cast<const RadialGradient*>(fill->color);
+      if (!FloatNearlyZero(g->matrix.tx) || !FloatNearlyZero(g->matrix.ty)) {
+        return false;
+      }
       float sx = std::sqrt(g->matrix.a * g->matrix.a + g->matrix.b * g->matrix.b);
       float sy = std::sqrt(g->matrix.c * g->matrix.c + g->matrix.d * g->matrix.d);
       bool hasRotation = !FloatNearlyZero(g->matrix.b) || !FloatNearlyZero(g->matrix.c);
@@ -1569,6 +1602,19 @@ bool HTMLWriter::canCSS(const std::vector<GeoInfo>& geos, const Fill* fill, cons
       }
       if (g->fitsToGeometry && bboxNonSquare) {
         return false;
+      }
+      // A pixel-space radial gradient on a non-square box has no lossless CSS form: CSS only has
+      // an elliptical `radial-gradient(rx ry)`, while PAGX keeps the gradient circle isotropic.
+      // The square-box case is rendered by renderCSSDiv through a rescaled gradient shape.
+      if (!g->fitsToGeometry) {
+        // A pixel-space radial gradient uses the rescaled gradient-shape div (renderCSSDiv), only
+        // when the box is square and the target is not animated; otherwise keep the SVG form.
+        if (bboxNonSquare || _ctx->animation.gradientIds.count(fill->color) > 0) {
+          return false;
+        }
+        if (g->radius <= 0.0f) {
+          return false;
+        }
       }
     }
     if (fill->color && fill->color->nodeType() == NodeType::DiamondGradient) {
@@ -1597,7 +1643,7 @@ void HTMLWriter::renderCSSDiv(HTMLBuilder& out, const GeoInfo& geo, const Fill* 
   bool isEllipse = false;
 
   if (isRect) {
-    auto rect = static_cast<const Rectangle*>(geo.element);
+    const auto* rect = static_cast<const Rectangle*>(geo.element);
     auto pos = rect->renderPosition();
     auto size = rect->renderSize();
     left = pos.x - size.width / 2;
@@ -1606,7 +1652,7 @@ void HTMLWriter::renderCSSDiv(HTMLBuilder& out, const GeoInfo& geo, const Fill* 
     h = size.height;
     roundness = ClampedRectangleRoundness(rect, size);
   } else {
-    auto el = static_cast<const Ellipse*>(geo.element);
+    const auto* el = static_cast<const Ellipse*>(geo.element);
     auto pos = el->renderPosition();
     auto size = el->renderSize();
     left = pos.x - size.width / 2;
@@ -1616,6 +1662,9 @@ void HTMLWriter::renderCSSDiv(HTMLBuilder& out, const GeoInfo& geo, const Fill* 
     isEllipse = true;
   }
 
+  // The rectangle's render bounds are already in the layer's local coordinate space (the SVG
+  // viewport's viewBox space as well), so the gradient's pixel-space parameters (fitsToGeometry=false,
+  // anchor at (0,0) of the layer) or the normalized (0..1) parameters map onto this same box.
   // Always write the layout-resolved absolute pixel box instead of `inset:0`. A full-parent
   // fill comes back from an HTML import with explicit width/height, so emitting `inset:0` only
   // on the first export would change the same unchanged fill between H1 and H2 forever.
@@ -1628,6 +1677,73 @@ void HTMLWriter::renderCSSDiv(HTMLBuilder& out, const GeoInfo& geo, const Fill* 
     style += ";border-radius:50%";
   } else if (roundness > 0) {
     style += ";border-radius:" + CssFloatToString(roundness) + "px";
+  }
+
+  // A pixel-space radial gradient on a square box is drawn through a CSS radial-gradient whose
+  // gradient box is the gradient's own bounding square (centre g.center, side 2 * radius). The
+  // painted shape is rescaled to cover that square so its outline stays isotropic in pixels, exactly
+  // like tgfx's shader; a full-box ellipse already matches it. The HTML importer reads the CSS back
+  // as fitsToGeometry=false with the same centre / radius, so the round trip is lossless.
+  if (fill && fill->color && fill->color->nodeType() == NodeType::RadialGradient) {
+    auto g = static_cast<const RadialGradient*>(fill->color);
+    // `canCSSPixelRadial` already requires a square box and an isotropic matrix.
+    bool canPixelRadial = !g->fitsToGeometry && canCSSPixelRadial(g, !FloatNearlyZero(w - h));
+    float gradLeft = g->center.x - g->radius;
+    float gradTop = g->center.y - g->radius;
+    std::string gradBg = "radial-gradient(circle " + CssFloatToString(g->radius) + "px at " +
+                         CssFloatToString(g->center.x - gradLeft) + "px " +
+                         CssFloatToString(g->center.y - gradTop) + "px," + CSSStops(g->colorStops) +
+                         ")";
+    if (canPixelRadial && fill->alpha == 1.0f) {
+      // The shape's local box is scaled onto the gradient's bounding square: the rounded-rectangle
+      // case (or any box that is not the square itself) gets a wrapper div carrying the square.
+      bool boxIsSquare = FloatNearlyZero(g->center.x - w * 0.5f) &&
+                         FloatNearlyZero(g->center.y - h * 0.5f) &&
+                         FloatNearlyZero(g->radius * 2.0f - w);
+      if (isEllipse && boxIsSquare) {
+        style += ";border-radius:50%;background:" + gradBg;
+      } else {
+        float gradSide = g->radius * 2.0f;
+        std::string wrapperStyle =
+            "position:absolute;left:" + CssFloatToString(gradLeft + _ctx->savedChildLayerOffsetX) +
+            "px;top:" + CssFloatToString(gradTop + _ctx->savedChildLayerOffsetY) +
+            "px;width:" + CssFloatToString(gradSide) + "px;height:" + CssFloatToString(gradSide) +
+            "px";
+        if (painterBlend != BlendMode::Normal) {
+          auto blendStr = BlendModeToMixBlendMode(painterBlend);
+          if (blendStr) {
+            wrapperStyle += ";mix-blend-mode:";
+            wrapperStyle += blendStr;
+          }
+        }
+        if (!_ctx->fadeVars.empty() || alpha < 1.0f) {
+          wrapperStyle += PaintOpacityCss(_ctx->fadeVars, alpha);
+        }
+        std::string shapeStyle =
+            "position:absolute;left:" + CssFloatToString(g->center.x - w * 0.5f - gradLeft) +
+            "px;top:" + CssFloatToString(g->center.y - h * 0.5f - gradTop) +
+            "px;width:" + CssFloatToString(w) + "px;height:" + CssFloatToString(h) +
+            "px;transform:scale(" + CssFloatToString(gradSide / w) + "," +
+            CssFloatToString(gradSide / h) + ");background:" + gradBg;
+        if (!isEllipse && roundness > 0) {
+          shapeStyle +=
+              ";border-radius:" + CssFloatToString(std::min(roundness, std::min(w, h) * 0.5f)) +
+              "px";
+        }
+        auto animId = _ctx->claimAnimatedDomId({fill, geo.element});
+        out.openTag("div");
+        out.addAttr("style", wrapperStyle);
+        out.closeTagStart();
+        out.openTag("div");
+        if (!animId.empty()) {
+          out.addAttr("id", animId);
+        }
+        out.addAttr("style", shapeStyle);
+        out.closeTagSelfClosing();
+        out.closeTag();
+        return;
+      }
+    }
   }
 
   if (stroke != nullptr && stroke->color != nullptr &&
@@ -1653,7 +1769,19 @@ void HTMLWriter::renderCSSDiv(HTMLBuilder& out, const GeoInfo& geo, const Fill* 
   if (fill) {
     if (fill->color) {
       float ca = 1.0f;
-      std::string css = colorToCSS(fill->color, &ca, left, top, w, h);
+      // The gradient parameters live in the layer's local space, while CSS resolves the box
+      // against this div: shift a pixel-space gradient by the div offset so it stays anchored where
+      // the PAGX renderer puts it, and leave the normalised space to the box itself.
+      float gradLeft = left;
+      float gradTop = top;
+      auto colorSource = fill->color;
+      if ((colorSource->nodeType() == NodeType::LinearGradient ||
+           colorSource->nodeType() == NodeType::RadialGradient) &&
+          static_cast<const Gradient*>(colorSource)->fitsToGeometry) {
+        gradLeft = 0.0f;
+        gradTop = 0.0f;
+      }
+      std::string css = colorToCSS(fill->color, &ca, gradLeft, gradTop, w, h);
       auto ct = fill->color->nodeType();
       if (ct == NodeType::LinearGradient || ct == NodeType::RadialGradient ||
           ct == NodeType::ConicGradient) {

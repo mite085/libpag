@@ -2191,6 +2191,24 @@ class LayerBuilderContext {
       if (!node->matrix.isIdentity()) {
         gradient->setMatrix(ToTGFX(node->matrix));
       }
+      // The gradient's `matrix` channel drives the transform applied to its local parameters (the
+      // same space startPoint / endPoint / center / radius live in), exactly like the static
+      // `matrix` above. Mix against the runtime matrix so a partial blend moves the gradient from
+      // its current pose toward the channel sample instead of replacing it.
+      _result.binding.setAccessor(
+          node, "matrix",
+          [](void* object, const KeyValue& value, float mix) {
+            const auto* v = std::get_if<Matrix>(&value);
+            if (v == nullptr) {
+              return;
+            }
+            auto* g = static_cast<tgfx::Gradient*>(object);
+            g->setMatrix(MixTGFXMatrix(g->matrix(), ToTGFX(*v), mix));
+          },
+          [](const void* object, KeyValue* out) {
+            *out = KeyValue{FromTGFX(static_cast<const tgfx::Gradient*>(object)->matrix())};
+            return true;
+          });
     }
 
     return gradient;
