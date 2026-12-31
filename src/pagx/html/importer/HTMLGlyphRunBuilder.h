@@ -91,6 +91,10 @@ class HTMLGlyphRunBuilder {
     float m11 = 1.0f;
     float tx = 0.0f;
     float ty = 0.0f;
+    // CSS `transform-origin` of the transform (px); (0,0) for the exporter's per-glyph matrix
+    // form, non-zero for the TextPath glyph rendering (rotate() about the glyph's advance).
+    float originX = 0.0f;
+    float originY = 0.0f;
     Color color = {0, 0, 0, 1, ColorSpace::SRGB};
     // Gradient fill / stroke come from the glyph's CSS (`background-clip:text` gradient,
     // `-webkit-text-stroke`); the run uses the first glyph's paint.
@@ -108,6 +112,8 @@ class HTMLGlyphRunBuilder {
     float d = 1.0f;
     float e = 0.0f;
     float f = 0.0f;
+    float originX = 0.0f;
+    float originY = 0.0f;
     bool valid = false;
   };
   void collectGlyphSpans(const std::shared_ptr<DOMNode>& host,

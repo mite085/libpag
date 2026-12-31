@@ -19,6 +19,7 @@
 #include "pagx/html/importer/HTMLGlyphRunBuilder.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstdio>
 #include <fstream>
 #include <unordered_map>
@@ -124,11 +125,38 @@ bool DecomposeGlyphMatrix(float a, float b, float c, float d, float& scaleX, flo
   if (std::fabs(sx) < 1e-6f) sx = 1.0f;
   if (std::fabs(sy) < 1e-6f) sy = 1.0f;
   float tanS = (a * sn + c * cs) / sx;
-  scaleX = sx;
-  scaleY = sy;
-  rotationDeg = theta * 180.0f / static_cast<float>(M_PI);
-  skewDeg = -std::atan(tanS) * 180.0f / static_cast<float>(M_PI);
+  // The exporter writes the matrix with 4 decimals, so a rotation/scale decomposes back to
+  // 4.9993 instead of 5.0. Round to a precision well below visible impact so re-derived values
+  // are stable across round trips (1.05 -> 1.05, 5deg -> 5deg).
+  auto roundTo = [](float v, float step) { return std::round(v / step) * step; };
+  scaleX = roundTo(sx, 1e-3f);
+  scaleY = roundTo(sy, 1e-3f);
+  rotationDeg = roundTo(theta * 180.0f / static_cast<float>(M_PI), 1e-2f);
+  skewDeg = roundTo(-std::atan(tanS) * 180.0f / static_cast<float>(M_PI), 1e-2f);
   return true;
+}
+
+// Parses a CSS `transform-origin` value (`12px 24px`) into px offsets; returns (0,0) on failure.
+void ParseOriginPx(const std::string& value, float& x, float& y) {
+  x = 0.0f;
+  y = 0.0f;
+  auto tokens = SplitTopLevelWhitespace(value);
+  auto parsePx = [](const std::string& token, float& out) {
+    std::string t = Trim(token);
+    if (t.size() > 2 && (t.compare(t.size() - 2, 2, "px") == 0 ||
+                         t.compare(t.size() - 2, 2, "PX") == 0)) {
+      t = t.substr(0, t.size() - 2);
+    }
+    char* end = nullptr;
+    float v = std::strtof(t.c_str(), &end);
+    if (end != t.c_str() && std::isfinite(v)) {
+      out = v;
+      return true;
+    }
+    return false;
+  };
+  if (tokens.size() >= 1) parsePx(tokens[0], x);
+  if (tokens.size() >= 2) parsePx(tokens[1], y);
 }
 
 }  // namespace
@@ -275,10 +303,12 @@ void HTMLGlyphRunBuilder::collectGlyphSpans(const std::shared_ptr<DOMNode>& host
       span.top = offsetY + (std::isnan(box.topPx) ? 0.0f : box.topPx);
       Transform2D glyphTransform = inheritedTransform;
       if (box.transform.valid) {
+        float ox = 0.0f, oy = 0.0f;
+        ParseOriginPx(box.transform.originValue, ox, oy);
         glyphTransform = {box.transform.pose.getRowColumn(0, 0), box.transform.pose.getRowColumn(1, 0),
                           box.transform.pose.getRowColumn(0, 1), box.transform.pose.getRowColumn(1, 1),
                           box.transform.pose.getRowColumn(0, 3), box.transform.pose.getRowColumn(1, 3),
-                          true};
+                          ox, oy, true};
       }
       if (glyphTransform.valid) {
         float sx = 1.0f, sy = 1.0f, rot = 0.0f, skew = 0.0f;
@@ -295,6 +325,8 @@ void HTMLGlyphRunBuilder::collectGlyphSpans(const std::shared_ptr<DOMNode>& host
           span.m11 = glyphTransform.d;
           span.tx = glyphTransform.e;
           span.ty = glyphTransform.f;
+          span.originX = glyphTransform.originX;
+          span.originY = glyphTransform.originY;
         }
       }
       out.push_back(span);
@@ -306,10 +338,11 @@ void HTMLGlyphRunBuilder::collectGlyphSpans(const std::shared_ptr<DOMNode>& host
       // (the exporter's matrix on the glyph span becomes the wrapper's transform).
       Transform2D carry = inheritedTransform;
       if (childBox.transform.valid) {
+        ParseOriginPx(childBox.transform.originValue, carry.originX, carry.originY);
         carry = {childBox.transform.pose.getRowColumn(0, 0), childBox.transform.pose.getRowColumn(1, 0),
                  childBox.transform.pose.getRowColumn(0, 1), childBox.transform.pose.getRowColumn(1, 1),
                  childBox.transform.pose.getRowColumn(0, 3), childBox.transform.pose.getRowColumn(1, 3),
-                 true};
+                 carry.originX, carry.originY, true};
       }
       collectGlyphSpans(child, childInherited, out, depth + 1, nextX, nextY, carry);
     }
@@ -349,29 +382,71 @@ Text* HTMLGlyphRunBuilder::buildTextLayer(const std::vector<GlyphSpan>& spans,
       run->scales.push_back(Point{span.scaleX, span.scaleY});
       run->rotations.push_back(span.rotation);
       run->skews.push_back(span.skew);
-      // Solve the anchor from the exporter's matrix (see HTMLWriterText.cpp):
-      //   txFull = m00*(ax+posX) + m01*(ay+cssTop) - ax
-      //   tyFull = m10*(ax+posX) + m11*(ay+cssTop) - ay
       Point anchor = {};
-      float posX = span.left;
-      float cssTop = span.top;
-      float txFull = span.tx + posX;
-      float tyFull = span.ty + cssTop;
-      float A = span.m00 - 1.0f, B = span.m01, C = span.m10, D = span.m11 - 1.0f;
-      float det = A * D - B * C;
-      if (std::fabs(det) > 1e-6f) {
-        float rhs1 = txFull - span.m00 * posX - span.m01 * cssTop;
-        float rhs2 = tyFull - span.m10 * posX - span.m11 * cssTop;
-        float ax = (rhs1 * D - B * rhs2) / det;
-        float ay = (A * rhs2 - rhs1 * C) / det;
-        const auto& glyphs = font->glyphs;
-        float advance = 0.0f;
-        if (span.glyphID >= 1 && span.glyphID <= glyphs.size()) {
-          advance = glyphs[span.glyphID - 1]->advance;
+      const auto& glyphList = font->glyphs;
+      float glyphAdvance = 0.0f;
+      if (span.glyphID >= 1 && span.glyphID <= glyphList.size()) {
+        glyphAdvance = glyphList[span.glyphID - 1]->advance;
+      }
+      float defaultAnchorX =
+          glyphAdvance * 0.5f * (span.fontSize / static_cast<float>(font->unitsPerEm));
+      if (std::fabs(span.originX) > 1e-4f || std::fabs(span.originY) > 1e-4f) {
+        // The TextPath glyph rendering writes `rotate(deg)` about a CSS transform-origin given in
+        // the span box; the span box top sits at `posY - fontSize`, so the pivot in GlyphRun
+        // (baseline-relative) coordinates is (originX, originY - fontSize). GlyphRun anchors are
+        // offsets relative to the default anchor (advance * 0.5, 0).
+        anchor.x = span.originX - defaultAnchorX;
+        anchor.y = span.originY - span.fontSize;
+        // The renderer composes the per-glyph pose as `R(p + a + pos) - a` (tgfx's `pre*`
+        // helpers multiply on the right), i.e. it rotates the glyph position together with the
+        // outline. Compensate so the glyph lands where the exporter's CSS rotate() about the
+        // transform-origin put it: `R(p) + P - R*(ox, oy')` where `P = (posX + ox, posY + oy')`.
+        // With a = 0 (anchor = -defaultAnchorX): `pos' = R^-1(P) - (ox, oy')`.
+        float ox = span.originX;
+        float oy = span.originY - span.fontSize;
+        float rad = span.rotation * static_cast<float>(M_PI) / 180.0f;
+        float cs = std::cos(rad), sn = std::sin(rad);
+        float px = span.left + ox;
+        float py = span.top + span.fontSize + oy;
+        float invX = px * cs + py * sn;
+        float invY = -px * sn + py * cs;
+        run->positions.back().x = invX - ox - run->x - run->xOffsets.back();
+        run->positions.back().y = invY - oy - run->y;
+        anchor.x = -defaultAnchorX;
+        anchor.y = 0.0f;
+      } else {
+        // Solve the anchor from the exporter's matrix (see HTMLWriterText.cpp):
+        //   txFull = m00*(ax+posX) + m01*(ay+cssTop) - ax
+        //   tyFull = m10*(ax+posX) + m11*(ay+cssTop) - ay
+        float posX = span.left;
+        float cssTop = span.top;
+        float txFull = span.tx + posX;
+        float tyFull = span.ty + cssTop;
+        float A = span.m00 - 1.0f, B = span.m01, C = span.m10, D = span.m11 - 1.0f;
+        float det = A * D - B * C;
+        if (std::fabs(det) > 1e-6f) {
+          float rhs1 = txFull - span.m00 * posX - span.m01 * cssTop;
+          float rhs2 = tyFull - span.m10 * posX - span.m11 * cssTop;
+          float ax = (rhs1 * D - B * rhs2) / det;
+          float ay = (A * rhs2 - rhs1 * C) / det;
+          anchor.x = ax - defaultAnchorX;
+          anchor.y = ay;
+          // The matrix's 4-decimal rounding yields a sub-0.05px anchor each round, and that
+          // feeds back into the next matrix (anchor drifts a little more every round). Snap the
+          // noise to the natural "no anchor override" value so the run is a fixed point.
+          // The solve divides by det = |R - I| ≈ 2(1 - cos θ), so a small rotation (3°) has a
+          // small determinant and the 4-decimal matrix rounding amplifies to ~0.1px of anchor
+          // noise that drifts a little every round. Snap the noise to the two natural pivots:
+          // the default anchor (0) or the glyph origin (-defaultAnchorX, which is what the
+          // origin=0 CSS transform-origin compensation produces).
+          constexpr float kAnchorNoise = 0.5f;
+          if (std::fabs(anchor.x) < kAnchorNoise) {
+            anchor.x = 0.0f;
+          } else if (std::fabs(anchor.x + defaultAnchorX) < kAnchorNoise) {
+            anchor.x = -defaultAnchorX;
+          }
+          if (std::fabs(anchor.y) < kAnchorNoise) anchor.y = 0.0f;
         }
-        float defaultAnchorX = advance * 0.5f * (span.fontSize / static_cast<float>(font->unitsPerEm));
-        anchor.x = ax - defaultAnchorX;
-        anchor.y = ay;
       }
       run->anchors.push_back(anchor);
     }
