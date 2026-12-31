@@ -590,9 +590,9 @@ def evaluate_expectations(entry, generations):
     return checks
 
 
-def print_progress(index, total, entry):
+def print_progress(done, total, entry):
     name = entry.get("file") or entry.get("id", "?")
-    print(f"[{index}/{total}] {name}", flush=True)
+    print(f"[{done}/{total}] {name}", flush=True)
 
 
 def parse_args(argv=None):
@@ -655,41 +655,41 @@ def main(argv=None) -> int:
     failures = []
     started = time.time()
     total = len(entries)
+    done = 0
     if args.concurrency <= 1:
-        for index, entry in enumerate(entries, 1):
-            print_progress(index, total, entry)
+        for entry in entries:
             try:
                 report = measure_seed(entry, args)
                 reports.append(report)
+                done += 1
+                print_progress(done, total, entry)
             except Exception as error:  # noqa: BLE001
+                done += 1
                 print(
-                    f"[{index}/{total}] FAILED: {entry['id']}: {error}",
+                    f"[{done}/{total}] FAILED: {entry['id']}: {error}",
                     file=sys.stderr,
                     flush=True,
                 )
                 failures.append({"seed": entry["id"], "error": str(error)})
     else:
-        def measure_with_progress(index, entry):
-            print_progress(index, total, entry)
-            return measure_seed(entry, args)
-
         with concurrent.futures.ThreadPoolExecutor(max_workers=args.concurrency) as pool:
-            futures = {
-                pool.submit(measure_with_progress, index, entry): (index, entry)
-                for index, entry in enumerate(entries, 1)
-            }
+            futures = {pool.submit(measure_seed, entry, args): entry for entry in entries}
             for future in concurrent.futures.as_completed(futures):
-                index, entry = futures[future]
+                entry = futures[future]
                 try:
                     report = future.result()
                     reports.append(report)
+                    done += 1
+                    print_progress(done, total, entry)
                 except Exception as error:  # noqa: BLE001
+                    done += 1
                     print(
-                        f"[{index}/{total}] FAILED: {entry['id']}: {error}",
+                        f"[{done}/{total}] FAILED: {entry['id']}: {error}",
                         file=sys.stderr,
                         flush=True,
                     )
                     failures.append({"seed": entry["id"], "error": str(error)})
+    print(f"all cases processed: {len(reports)} ok, {len(failures)} failed; writing report...", flush=True)
     reports.sort(key=lambda r: r["seed"])
     meta = {
         "generated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
