@@ -2870,9 +2870,8 @@ HTMLWriter::LayerLayoutStyle HTMLWriter::buildLayerLayoutStyle(
     // A style-only layer with a BackgroundBlurStyle paints a `position:inset:0;backdrop-filter`
     // child div; without the layer's own size that div collapses to 0x0 and the snapshot drops the
     // backdrop filter, so pin the layer bounds exactly like a layer with paint content.
-    if (!repeater &&
-        (result.isFlexContainer || !layer->contents.empty() || layer->composition != nullptr ||
-         !layer->children.empty() || hasBlurStyle)) {
+    if (!repeater && (result.isFlexContainer || !layer->contents.empty() ||
+                      layer->composition != nullptr || !layer->children.empty() || hasBlurStyle)) {
       auto bounds = layer->layoutBounds();
       float outputWidth = bounds.width;
       float outputHeight = bounds.height;
@@ -3045,7 +3044,6 @@ void HTMLWriter::writeLayerContent(HTMLBuilder& out, const Layer* layer, LayerCo
       }
     }
   }
-
 
   for (auto* layerStyle : layer->styles) {
     if (layerStyle->nodeType() == NodeType::BackgroundBlurStyle &&
@@ -3396,8 +3394,8 @@ bool HTMLWriter::writeCollapsedInlineSvg(HTMLBuilder& out, const Layer* layer) {
   // CSS div and the SVG form across round trips whenever an anonymous wrapper chain appears above
   // it, so leave such leaves to the CSS path. Gradient fills keep the SVG form (their CSS/gradient
   // conversion belongs to the gradient code paths).
-  if (leaf->contents.size() == 2 && leaf->contents[0] != nullptr &&
-      leaf->contents[1] != nullptr && leaf->contents[1]->nodeType() == NodeType::Fill) {
+  if (leaf->contents.size() == 2 && leaf->contents[0] != nullptr && leaf->contents[1] != nullptr &&
+      leaf->contents[1]->nodeType() == NodeType::Fill) {
     const auto* fill = static_cast<const Fill*>(leaf->contents[1]);
     const auto type = leaf->contents[0]->nodeType();
     if ((type == NodeType::Rectangle || type == NodeType::Ellipse) && fill->color != nullptr &&
