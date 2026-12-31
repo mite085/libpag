@@ -2617,8 +2617,14 @@ function freezeSvg(svgEl, rect) {
     const ah = authoredPx('height');
     const keepW = aw != null && Math.abs(aw - rect.width) <= 0.05;
     const keepH = ah != null && Math.abs(ah - rect.height) <= 0.05;
-    if (!keepW) clone.setAttribute('width', String(Math.round(rect.width * 1000) / 1000));
-    if (!keepH) clone.setAttribute('height', String(Math.round(rect.height * 1000) / 1000));
+    // Preserve sub-pixel SVG box sizes: the browser reports the box in 1/64px layout units, so
+    // rounding both the pinned box and the viewBox to whole/1-decimal pixels changes the scale
+    // between viewBox and rendered box (e.g. a 28.9443x30.4338 icon gets a 29x32 box with a 29x32
+    // viewBox), which PAGX then resolves as a different aspect ratio. Keep the authored
+    // width/height when they describe the same box, and otherwise write the measured rect at
+    // 1/1000px so the viewBox mapping stays faithful.
+    if (!keepW) clone.setAttribute('width', String(aw != null ? aw : Math.round(rect.width * 1000) / 1000));
+    if (!keepH) clone.setAttribute('height', String(ah != null ? ah : Math.round(rect.height * 1000) / 1000));
   }
   const fallback = (getComputedStyle(svgEl).color || 'rgb(0, 0, 0)').trim();
   const walk = (orig, dst, inheritedColor, inheritedAttrs, isRoot) => {
