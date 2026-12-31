@@ -57,13 +57,44 @@ bool BindTextStrokeWidthVars(std::string& style) {
   return bound;
 }
 
+// Rewrites the `left` / `top` declarations a moved-out geometry names to `0`, so the element sits
+// at the origin of the wrapper that took its box over. Width and height stay on the element: the
+// wrapper has the same size and the element must still paint its own extent.
+void ZeroWrapperGeometry(std::string& styleVal, const std::string& geometry) {
+  for (size_t pos = 0; pos < geometry.size();) {
+    size_t end = geometry.find(';', pos);
+    if (end == std::string::npos) {
+      end = geometry.size();
+    }
+    const std::string decl = geometry.substr(pos, end - pos);
+    const bool zeroed = decl.compare(0, 5, "left:") == 0 || decl.compare(0, 4, "top:") == 0;
+    if (zeroed) {
+      const std::string prop = decl.compare(0, 5, "left:") == 0 ? "left:" : "top:";
+      const size_t at = styleVal.find(prop);
+      if (at != std::string::npos) {
+        size_t valueEnd = styleVal.find(';', at);
+        if (valueEnd == std::string::npos) {
+          valueEnd = styleVal.size();
+        }
+        styleVal.replace(at + prop.size(), valueEnd - (at + prop.size()), "0px");
+      }
+    }
+    if (end == geometry.size()) {
+      break;
+    }
+    pos = end + 1;
+  }
+}
+
 // Builds the opening tag text with the animation declarations added to its style attribute. A tag
 // without a style attribute gets one after its last attribute. `tagStr` is the opening tag without
 // its closing '>', so the new attribute goes at the end, or before the '/' of a self-closing tag.
+// `movedGeometry` names the box an outer residual wrapper took over; the element's own offset then
+// resets to the wrapper's origin.
 std::string BuildWovenTag(const std::string& tagStr, const std::string& animDecl,
                           const std::string& baseDecl, bool needsZeroTransformOrigin,
                           const std::string& transformOrigin, bool consumesTextStrokeWidthVar,
-                          bool fauxBoldStrokeWidth) {
+                          bool fauxBoldStrokeWidth, const std::string& movedGeometry) {
   std::string woven = tagStr;
   size_t stylePos = woven.find(" style=\"");
   if (stylePos != std::string::npos) {
@@ -71,6 +102,9 @@ std::string BuildWovenTag(const std::string& tagStr, const std::string& animDecl
     size_t valEnd = woven.find('"', valStart);
     if (valEnd != std::string::npos) {
       std::string styleVal = woven.substr(valStart, valEnd - valStart);
+      if (!movedGeometry.empty()) {
+        ZeroWrapperGeometry(styleVal, movedGeometry);
+      }
       if (!transformOrigin.empty()) {
         const std::string prop = "transform-origin:";
         size_t originPos = styleVal.find(prop);
@@ -242,11 +276,14 @@ void BuildTagEdits(const std::string& bodyHtml,
     auto strokeVarIt = edits.textStrokeWidthVars.find(elementId);
     unsigned strokeDrivers =
         strokeVarIt != edits.textStrokeWidthVars.end() ? strokeVarIt->second : 0u;
+    auto geomIt = edits.residualWrapperGeometries.find(elementId);
+    const std::string movedGeometry =
+        geomIt != edits.residualWrapperGeometries.end() ? geomIt->second : std::string();
     textEdits.push_back(
         {tagStart, tagEnd,
          BuildWovenTag(bodyHtml.substr(tagStart, tagEnd - tagStart), combined, baseDecl,
                        needsZeroOrigin, transformOrigin, strokeDrivers != 0,
-                       (strokeDrivers & ElementEdits::FauxBoldWidth) != 0)});
+                       (strokeDrivers & ElementEdits::FauxBoldWidth) != 0, movedGeometry)});
     if (liftsSvgClip) {
       AppendSvgLiftEdits(bodyHtml, tagStart, liftedSvgStarts, textEdits);
     }
@@ -289,9 +326,21 @@ bool BuildResidualWrapperEdits(
       lineStart--;
     }
     std::string indent = bodyHtml.substr(lineStart, tagStart - lineStart);
-    textEdits.push_back(
-        {lineStart, lineStart,
-         indent + "<div style=\"position:absolute;inset:0;filter:" + entry.second + "\">\n"});
+    auto geomIt = edits.residualWrapperGeometries.find(entry.first);
+    const std::string geometry =
+        geomIt != edits.residualWrapperGeometries.end() ? geomIt->second : std::string();
+    if (!geometry.empty()) {
+      // The host carries an offset, so a spanning wrapper would put the filter over the whole
+      // containing block. The wrapper takes the host's box over and the host's own offset was
+      // reset to the wrapper's origin (see BuildWovenTag).
+      textEdits.push_back({lineStart, lineStart,
+                           indent + "<div style=\"position:absolute;" + geometry +
+                               ";filter:" + entry.second + "\">\n"});
+    } else {
+      textEdits.push_back(
+          {lineStart, lineStart,
+           indent + "<div style=\"position:absolute;inset:0;filter:" + entry.second + "\">\n"});
+    }
     textEdits.push_back({elementEnd, elementEnd, "\n" + indent + "</div>"});
   }
 

@@ -7148,6 +7148,60 @@ CLI_TEST(PAGXHtmlTest, ResidualStageIsAppliedExactlyOnce) {
   }
 }
 
+// The residual wrapper must carry the host's own box. An earlier export kept the wrapper on `inset:0`
+// of the root, which put an offset host's residual filter (blend / inner shadow) over the whole
+// canvas; the wrapper now takes the host's left/top/size over and the host resets to its origin.
+CLI_TEST(PAGXHtmlTest, ResidualWrapperTakesOverTheHostBox) {
+  const char* xml = R"(<pagx width="480" height="240">
+    <Layer width="480" height="240"><Rectangle position="240,120" size="480,240"/><Fill color="#F8FAFC"/></Layer>
+    <Layer x="165" y="25" width="140" height="180">
+      <Rectangle position="65,80" size="100,120" roundness="8"/><Fill color="#FBBF24"/>
+      <BlurFilter id="blurThenInner" blurX="0" blurY="0"/>
+      <InnerShadowFilter offsetX="12" offsetY="12" blurX="12" blurY="12" color="#7F1D1DCC"/>
+    </Layer>
+    <Animations><Animation id="orderedFilters" duration="60" frameRate="60" loop="once">
+      <Object target="blurThenInner">
+        <Channel name="blurX" type="float">
+          <Key time="0" value="0" interpolation="linear"/>
+          <Key time="60" value="12"/>
+        </Channel>
+      </Object>
+    </Animation></Animations>
+  </pagx>)";
+  pagx::HTMLExportOptions options;
+  options.extractStyleSheet = false;
+  auto html = LoadXMLAndConvert(xml, options);
+  ASSERT_FALSE(html.empty());
+  // One wrapper, on the host's own box (not the root's `inset:0`).
+  EXPECT_EQ(html.find("inset:0;filter:url(#"), std::string::npos) << html;
+  // The wrapper carries the geometry the host used to carry.
+  const auto wrapperTag = [&html]() {
+    size_t pos = html.find("filter:url(#");
+    if (pos == std::string::npos) {
+      return std::string();
+    }
+    size_t start = html.rfind("<div", pos);
+    size_t end = html.find('>', pos);
+    return start == std::string::npos || end == std::string::npos ? std::string()
+                                                                  : html.substr(start, end - start);
+  }();
+  ASSERT_FALSE(wrapperTag.empty()) << html;
+  EXPECT_NE(wrapperTag.find("left:165px"), std::string::npos) << wrapperTag;
+  EXPECT_NE(wrapperTag.find("top:25px"), std::string::npos) << wrapperTag;
+  EXPECT_NE(wrapperTag.find("width:140px;height:180px"), std::string::npos) << wrapperTag;
+  // ... and the host sits at the wrapper's origin, keeping only its animatable filter in the base
+  // declaration (the residual stage is the wrapper's job).
+  auto host = FindTagContaining(html, "id=\"animF0\"");
+  ASSERT_FALSE(host.empty()) << html;
+  EXPECT_NE(host.find("left:0;top:0") != std::string::npos ||
+                host.find("top:0;left:0") != std::string::npos,
+            false)
+      << host;
+  EXPECT_NE(host.find("width:140px;height:180px"), std::string::npos) << host;
+  EXPECT_NE(host.find("filter:blur(0)"), std::string::npos) << host;
+  EXPECT_EQ(host.find("url(#"), std::string::npos) << host;
+}
+
 // A mask path can sit inside a Group, and a Group bakes its own matrix into everything it paints.
 // The lookup used to scan only the mask layer's own contents, so such a path came back as "not
 // found" and its rebuilt `d` was emitted without the Group's offset.

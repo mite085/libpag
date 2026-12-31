@@ -26,6 +26,7 @@
 #include "pagx/PAGXOptimizer.h"
 #include "pagx/PAGXOptimizerOptions.h"
 #include "pagx/nodes/Animation.h"
+#include "pagx/nodes/BlendFilter.h"
 #include "pagx/nodes/BlurFilter.h"
 #include "pagx/nodes/Composition.h"
 #include "pagx/nodes/DataBind.h"
@@ -2555,6 +2556,76 @@ CLI_TEST(PAGXOptimizerTest, DowngradeFoldsShellChildrenWithoutGlass) {
   EXPECT_TRUE(parent->children.empty());
   ASSERT_EQ(parent->contents.size(), 1u);
   EXPECT_EQ(parent->contents[0]->nodeType(), NodeType::Group);
+}
+
+// ---------------------------------------------------------------------------
+// CollapseSingleChildLayers: effect wrappers
+// ---------------------------------------------------------------------------
+
+// The HTML round-trip turns the residual filter stage into an outer div, which the importer reads
+// back as a parent layer whose only child is the animated host. Folding the wrapper onto the child
+// keeps the child's filters ahead of the wrapper's (the filter list wraps from the inside out) and
+// carries the wrapper's offset over so the box stays where it was.
+CLI_TEST(PAGXOptimizerTest, CollapseFoldsFilterWrapperKeepingChainOrder) {
+  auto doc = PAGXDocument::Make(100, 100);
+  auto* wrapper = AddTopLayer(doc.get());
+  wrapper->width = 40;
+  wrapper->height = 30;
+  wrapper->left = 10;
+  wrapper->top = 5;
+  auto* blend = doc->makeNode<pagx::BlendFilter>();
+  blend->blendMode = BlendMode::Multiply;
+  wrapper->filters.push_back(blend);
+  auto* child = doc->makeNode<Layer>();
+  child->width = 40;
+  child->height = 30;
+  child->left = 0;
+  child->top = 0;
+  auto* blur = doc->makeNode<BlurFilter>();
+  blur->blurX = 3;
+  blur->blurY = 3;
+  child->filters.push_back(blur);
+  AddRectFill(doc.get(), child, 40, 30);
+  wrapper->children.push_back(child);
+
+  OptimizeWithOptions(doc.get(), CollapseOnly());
+
+  ASSERT_EQ(doc->layers.size(), 1u);
+  EXPECT_EQ(doc->layers[0], child);
+  EXPECT_TRUE(child->children.empty());
+  ASSERT_EQ(child->filters.size(), 2u);
+  EXPECT_EQ(child->filters[0]->nodeType(), NodeType::BlurFilter);
+  EXPECT_EQ(child->filters[1]->nodeType(), NodeType::BlendFilter);
+  EXPECT_FLOAT_EQ(child->left, 10.0f);
+  EXPECT_FLOAT_EQ(child->top, 5.0f);
+  EXPECT_FLOAT_EQ(child->width, 40.0f);
+  EXPECT_FLOAT_EQ(child->height, 30.0f);
+}
+
+// A wrapper that clips or masks its child or carries its own opacity changes how the subtree is
+// composited, so it must keep its own layer.
+CLI_TEST(PAGXOptimizerTest, CollapseKeepsClippingFilterWrapper) {
+  auto doc = PAGXDocument::Make(100, 100);
+  auto* wrapper = AddTopLayer(doc.get());
+  wrapper->width = 40;
+  wrapper->height = 30;
+  wrapper->clipToBounds = true;
+  wrapper->filters.push_back(doc->makeNode<pagx::BlendFilter>());
+  auto* child = doc->makeNode<Layer>();
+  child->width = 40;
+  child->height = 30;
+  child->filters.push_back(doc->makeNode<BlurFilter>());
+  AddRectFill(doc.get(), child, 40, 30);
+  wrapper->children.push_back(child);
+
+  OptimizeWithOptions(doc.get(), CollapseOnly());
+
+  ASSERT_EQ(doc->layers.size(), 1u);
+  EXPECT_EQ(doc->layers[0], wrapper);
+  ASSERT_EQ(wrapper->children.size(), 1u);
+  EXPECT_EQ(wrapper->children[0], child);
+  EXPECT_EQ(wrapper->filters.size(), 1u);
+  EXPECT_EQ(child->filters.size(), 1u);
 }
 
 }  // namespace pag

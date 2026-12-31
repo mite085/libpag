@@ -233,6 +233,11 @@ void PrepareLayerTarget(TargetResolver& resolver, Node* targetNode, const Animat
     auto it = resolver.filterToLayer.find(filter);
     if (it != resolver.filterToLayer.end() && it->second != nullptr) {
       EnsureNodeId(resolver, it->second, "animF");
+      // The stage is driven by the frame's CSS filter list only when it has a CSS spelling; a
+      // shadow-only or anisotropic shadow rides the SVG def instead and never splits its host.
+      if (IsCssAnimatableFilter(filter)) {
+        resolver.ctx.animation.filterAnimatedLayers.insert(it->second);
+      }
     }
     return;
   }
