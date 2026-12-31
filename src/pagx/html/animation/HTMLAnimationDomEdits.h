@@ -67,6 +67,10 @@ struct ElementEdits {
   // treats a filter list containing a `url()` as non-interpolable and steps the whole list, so the
   // reference is emitted on one extra wrapper div around the element instead.
   std::unordered_map<std::string, std::string> residualFilterWrappers = {};
+  // Per-host geometry that moves onto the outer wrapper (`left:..;top:..;width:..;height:..`), so
+  // the wrapper's filter paints the host's box instead of the containing block. Empty for a host
+  // anchored at its container's origin, where the wrapper's `inset:0` already spans the same box.
+  std::unordered_map<std::string, std::string> residualWrapperGeometries = {};
   // Same reference, but the residual stage comes *first* in the authored chain. An outer wrapper
   // can only apply a stage after the host's own filter, so this group rides on an inner wrapper
   // around the element's content instead.

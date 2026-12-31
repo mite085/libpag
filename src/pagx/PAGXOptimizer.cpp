@@ -1554,6 +1554,104 @@ void AbsorbFillingChild(Layer* parent, Layer* child) {
   }
 }
 
+// A wrapper layer that exists only to host filters / styles on top of one full-size child. The HTML
+// round-trip emits the residual filter stage (a blend, an inner shadow) as an outer div, and the
+// importer turns that div into a parent layer whose child carries the rest of the chain. Left as-is
+// the pair is re-exported as two DIVs that each apply the same chain, and every round adds one more
+// layer and one more blend. When the wrapper has no geometry of its own (zero position, no clip,
+// mask, alpha or blend) and its only child covers the same box, the wrapper's filters and styles
+// move onto that child. The child's filters stay ahead of the wrapper's, because a CSS filter list
+// wraps its element from the inside out: the child's filter sees the content first, the wrapper's
+// filter sees that output. Returns true when `parent` was replaced by its child in `layers`.
+bool CanFoldEffectWrapper(const Layer* parent, const Layer* child,
+                          const std::unordered_set<const Layer*>& maskRefs) {
+  if (parent == nullptr || child == nullptr || parent->children.size() != 1) {
+    return false;
+  }
+  if (!parent->contents.empty() || child->flex != 0.0f) {
+    return false;
+  }
+  // The wrapper must not be something outside this subtree can point at: a mask reference would
+  // dangle once the wrapper is replaced.
+  if (LayerNeedsKeeping(parent, maskRefs)) {
+    return false;
+  }
+  if (LayerHasUnresolvedImport(parent) || !parent->compositionFilePath.empty() ||
+      parent->externalDoc != nullptr || !parent->timelines.empty()) {
+    return false;
+  }
+  if (!parent->visible || parent->alpha != 1.0f || parent->blendMode != BlendMode::Normal ||
+      !parent->antiAlias || !parent->groupOpacity || !parent->passThroughBackground ||
+      parent->clipToBounds || parent->hasScrollRect || parent->mask != nullptr ||
+      parent->preserve3D || HasLayer3DTransform(parent)) {
+    return false;
+  }
+  if (parent->layout != LayoutMode::None || !parent->padding.isZero() || parent->gap != 0.0f) {
+    return false;
+  }
+  if (parent->filters.empty() && parent->styles.empty()) {
+    return false;
+  }
+  // The wrapper must not move its child's frame: it anchors its own box (the HTML importer always
+  // writes explicit left/top for an absolutely positioned div, so a non-NaN offset is normal for a
+  // wrapper) and the child fills it exactly. Nothing else may constrain the wrapper: a right /
+  // bottom / centre anchor or a percentage size would depend on the parent container, so only a
+  // plain sized box at an explicit origin qualifies.
+  if (parent->x != 0.0f || parent->y != 0.0f || parent->z != 0.0f || !parent->matrix.isIdentity() ||
+      !parent->matrix3D.isIdentity() || HasLayerTransformComponents(parent)) {
+    return false;
+  }
+  if (!std::isnan(parent->right) || !std::isnan(parent->bottom) || !std::isnan(parent->centerX) ||
+      !std::isnan(parent->centerY)) {
+    return false;
+  }
+  if (std::isnan(parent->width) || std::isnan(parent->height) ||
+      !std::isnan(parent->percentWidth) || !std::isnan(parent->percentHeight)) {
+    return false;
+  }
+  return ChildFillsParent(parent, child);
+}
+
+void FoldEffectWrapperOntoChild(Layer* parent, Layer* child) {
+  // Both a wrapper around a host (the residual stage on the outside) and a wrapper inside a host
+  // (the residual stage applied before the host's own filter) sit in the same relationship: the
+  // child's filter runs first, the parent's filter runs on its output. The merged chain therefore
+  // puts the child's filters ahead of the parent's, which is what `[child] -> [parent]` means for
+  // a CSS filter list evaluated from the inside out.
+  std::vector<LayerFilter*> mergedFilters = child->filters;
+  mergedFilters.insert(mergedFilters.end(), parent->filters.begin(), parent->filters.end());
+  child->filters = std::move(mergedFilters);
+  std::vector<LayerStyle*> mergedStyles = child->styles;
+  mergedStyles.insert(mergedStyles.end(), parent->styles.begin(), parent->styles.end());
+  child->styles = std::move(mergedStyles);
+  // A wrapper and its child both anchor against the wrapper's parent: the wrapper's own offset
+  // places the whole box, the child's offset places its content inside it. Merging them keeps the
+  // sum when the child is already placed at the wrapper's origin (the common importer output:
+  // wrapper at left:10px, child at left:0px), and leaves a child-only offset alone when the
+  // wrapper sits at 0. Both surfaces are `left/top`-based; right/bottom/centre constraints on the
+  // wrapper were already rejected by CanFoldEffectWrapper, and those on the child would have
+  // been rejected by ChildFillsParent.
+  if (!std::isnan(parent->left) || !std::isnan(parent->top)) {
+    const float childLeft = std::isnan(child->left) ? 0.0f : child->left;
+    const float childTop = std::isnan(child->top) ? 0.0f : child->top;
+    const float parentLeft = std::isnan(parent->left) ? 0.0f : parent->left;
+    const float parentTop = std::isnan(parent->top) ? 0.0f : parent->top;
+    child->left = parentLeft + childLeft;
+    child->top = parentTop + childTop;
+  }
+  if (!parent->name.empty() && child->name.empty()) {
+    child->name = parent->name;
+  }
+  if (!parent->id.empty() && child->id.empty()) {
+    child->id = parent->id;
+  }
+  for (const auto& entry : parent->customData) {
+    child->customData.emplace(entry.first, entry.second);
+  }
+  parent->filters.clear();
+  parent->styles.clear();
+}
+
 // The parent is a pure shell (all attributes default, no contents), so it contributes nothing and
 // can be replaced by its only child. The child must keep the exact flex-item role the shell had
 // (flex 0, participating in layout) so a surrounding container's layout is unaffected.
@@ -1702,6 +1800,15 @@ bool CollapseSingleChildLayersInList(std::vector<Layer*>& layers,
       if (CanDropShellParent(layer, child, maskRefs)) {
         layers[i] = child;
         layer = child;  // child's subtree is already collapsed
+        changed = true;
+        continue;
+      }
+      if (CanFoldEffectWrapper(layer, child, maskRefs)) {
+        FoldEffectWrapperOntoChild(layer, child);
+        child->includeInLayout = layer->includeInLayout;
+        child->flex = layer->flex;
+        layers[i] = child;
+        layer = child;
         changed = true;
         continue;
       }

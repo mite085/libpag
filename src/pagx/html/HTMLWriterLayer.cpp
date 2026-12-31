@@ -117,6 +117,47 @@ static void EmitLeftTopCss(std::string& style, bool& positionSet, float x, float
   positionSet = true;
 }
 
+// Picks the declarations that place the tag's box (`left`, `top`, `width`, `height`) out of a
+// generated style string. The residual wrapper takes them over so its filter paints exactly the
+// host's box; the host then sits at the wrapper's origin. Returns an empty string when the tag has
+// no non-zero left/top offset (the wrapper's `inset:0` already spans the same box then).
+static std::string WrapperGeometryFromStyle(const std::string& style) {
+  static const char* const kGeometryProps[] = {"left:", "top:", "width:", "height:"};
+  std::string picked = {};
+  bool hasOffset = false;
+  size_t pos = 0;
+  while (pos <= style.size()) {
+    size_t end = style.find(';', pos);
+    if (end == std::string::npos) {
+      end = style.size();
+    }
+    std::string decl = style.substr(pos, end - pos);
+    while (!decl.empty() && decl.front() == ' ') {
+      decl.erase(decl.begin());
+    }
+    for (const auto* prop : kGeometryProps) {
+      if (decl.compare(0, std::strlen(prop), prop) != 0) {
+        continue;
+      }
+      const std::string value = decl.substr(std::strlen(prop));
+      const bool isOffset = prop[0] == 'l' || prop[0] == 't';
+      if (isOffset && value != "0" && value != "0px") {
+        hasOffset = true;
+      }
+      if (!picked.empty()) {
+        picked += ';';
+      }
+      picked += decl;
+      break;
+    }
+    if (end == style.size()) {
+      break;
+    }
+    pos = end + 1;
+  }
+  return hasOffset ? picked : std::string();
+}
+
 // A Group animated on its own that holds nothing but geometry has no painter of its own: whatever
 // paints it is declared later in the enclosing element list. The animation forces such a Group into
 // its own DOM wrapper, so the enclosing painters have to be forwarded or the wrapper stays empty
@@ -2337,16 +2378,37 @@ void HTMLWriter::applyLayerStylesAndFilters(const Layer* layer,
   }
 
   if (bakedTexture == nullptr && !layer->filters.empty() && !useMirrorTile) {
-    filterValues = writeFilterDefs(layer->filters, layer);
     std::vector<LayerFilter*> residual = {};
+    std::vector<LayerFilter*> animatable = {};
     if (_ctx->animationsActive) {
       for (auto* filter : layer->filters) {
-        if (filter != nullptr && !IsCssAnimatableFilter(filter)) {
+        if (filter == nullptr) {
+          continue;
+        }
+        if (IsCssAnimatableFilter(filter)) {
+          animatable.push_back(filter);
+        } else {
           residual.push_back(filter);
         }
       }
     }
-    if (!residual.empty() && residual.size() != layer->filters.size()) {
+    const bool hasResidualWrapper = !residual.empty() && residual.size() != layer->filters.size();
+    // The static `filter` of an animated host must not repeat the residual stage: that stage rides
+    // on a wrapper div around the host (see the animation pass), which the browser applies on top
+    // of the host's own filter. Writing the full chain here as well applied the blend / inner
+    // shadow twice, and a snapshot of the page (which freezes the authored keyframes) turned that
+    // duplicate into another filter on re-import, so the chain grew by one stage per round. The
+    // animatable part alone plus the wrapper reproduces the authored chain in static and in
+    // animated state alike.
+    //
+    // Only a host the wrapper can actually float around (an absolutely positioned div) gets the
+    // split; every other host carries the residual inline in its frame's own list (see
+    // EmitFilterCssAtFrame), so its static declaration keeps the whole chain.
+    const bool hostTakesWrapper = _ctx->animation.filterAnimatedLayers.count(layer) > 0 &&
+                                  style->find("position:absolute") != std::string::npos;
+    const bool splitsResidual = hasResidualWrapper && hostTakesWrapper;
+    filterValues = writeFilterDefs(splitsResidual ? animatable : layer->filters, layer);
+    if (splitsResidual) {
       std::string id = writeFilterDefs(residual, layer);
       if (!id.empty()) {
         _ctx->animation.residualFilterIds[layer] = id;
@@ -3849,6 +3911,7 @@ void HTMLWriter::writeLayer(HTMLBuilder& out, const Layer* layer, float parentAl
     facts.residualPrecedesAnimated = residualBeforeAnimated;
     facts.hasPadding = style.find("padding") != std::string::npos;
     facts.isLayoutContainer = isFlexContainer;
+    facts.wrapperGeometry = WrapperGeometryFromStyle(style);
   } else {
     // A plain document layer keeps its authored id: it is still a host the residual wrapper may need,
     // so it gets the same record. Registration must not depend on the id having been claimed.
@@ -3878,6 +3941,7 @@ void HTMLWriter::writeLayer(HTMLBuilder& out, const Layer* layer, float parentAl
       facts.residualPrecedesAnimated = residualBeforeAnimated;
       facts.hasPadding = style.find("padding") != std::string::npos;
       facts.isLayoutContainer = isFlexContainer;
+      facts.wrapperGeometry = WrapperGeometryFromStyle(style);
     }
   }
   if (!layer->name.empty()) {

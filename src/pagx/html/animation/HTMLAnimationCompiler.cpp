@@ -458,6 +458,12 @@ void RecordResidualWrapperRoute(CompileContext& c, const DomTargetBundle& bundle
     c.edits.residualInnerWrappers[element.id] = bundle.residualFilterId;
   } else {
     c.edits.residualFilterWrappers[element.id] = bundle.residualFilterId;
+    // An outer wrapper takes over the host's box so its filter covers exactly what the host paints.
+    // A host anchored at its container's origin needs nothing moved: the wrapper's `inset:0` spans
+    // the same box there.
+    if (factIt != c.ctx.animation.tagFacts.end() && !factIt->second.wrapperGeometry.empty()) {
+      c.edits.residualWrapperGeometries[element.id] = factIt->second.wrapperGeometry;
+    }
   }
 }
 

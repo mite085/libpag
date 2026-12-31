@@ -556,6 +556,11 @@ class HTMLWriterContext {
       // so an extra `inset:0` box would become their parent and replace that layout. Such hosts keep
       // the outer route.
       bool isLayoutContainer = false;
+      // The absolutely positioned geometry the tag writes inline (`left/top/width/height`), so the
+      // residual wrapper can take that box over instead of spanning the containing block. Empty for
+      // a host that positions through a transform or sits at the origin with an explicit size that
+      // the wrapper `inset:0` already reproduces.
+      std::string wrapperGeometry = {};
       bool hasDashes = false;
       bool hasTrimWindow = false;
     };
@@ -613,6 +618,10 @@ class HTMLWriterContext {
     // inner shadow, a colour matrix). The animated filter chain appends `url(#id)` after its
     // `blur()` / `drop-shadow()` functions so the static stages stay in the chain.
     std::unordered_map<const Node*, std::string> residualFilterIds = {};
+    // Layers whose CSS-animatable filter is driven by an animation channel, and whose residual
+    // stage therefore rides on a wrapper around the host. The static `filter` then carries only the
+    // animatable part, so the wrapper's stage is applied exactly once.
+    std::unordered_set<const Layer*> filterAnimatedLayers = {};
     // DropShadowStyle -> id of the blurred sibling div that paints it. The div is a plain CSS box,
     // so offset / colour / spread animate as left, top, background-color, size and radius.
     std::unordered_map<const Node*, std::string> shadowStyleIds = {};
