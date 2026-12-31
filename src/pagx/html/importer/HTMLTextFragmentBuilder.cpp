@@ -571,7 +571,7 @@ Layer* HTMLTextFragmentBuilder::buildTextHostLayers(const std::shared_ptr<DOMNod
   if (shrinkWidth) outer->width = NAN;
   if (shrinkHeight) outer->height = NAN;
   _layerBuilder.applyLayerAttributes(outer, element, box);
-  _layerBuilder.applyBoxTransform(outer, box, element->name);
+  _layerBuilder.applyBoxTransform(outer, const_cast<HTMLBoxAttributes&>(box), element->name);
 
   Layer* textHost = outer;
   if (hasBgVisuals) {

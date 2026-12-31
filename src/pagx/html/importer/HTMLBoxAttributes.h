@@ -322,6 +322,9 @@ struct HTMLBoxAttributes {
   // (`wrapInCameraLayer`) instead of folding `P * pose` into them: folded, a fixed camera would be
   // interpolated together with the pose. 0 means "no perspective".
   HTMLParentCamera camera = {};
+  // True when the camera has been written onto this box's own `Layer.perspective` slot (a
+  // `perspective` + `preserve-3d` box); its children then inherit no parent camera wrapper.
+  bool cameraOnLayer = false;
 
   HTMLTransform transform = {};
 };

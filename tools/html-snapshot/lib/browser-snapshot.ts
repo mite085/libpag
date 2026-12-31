@@ -1636,6 +1636,13 @@ function buildStyle(left, top, width, height, computed, opts) {
     appendBoxShadow(parts, computed);
     appendBackgroundImageFitting(parts, computed);
     appendMaskFitting(parts, computed);
+    // `transform-style: preserve-3d` keeps the layer inside its parent's 3D rendering context, so
+    // the parent camera keeps projecting its `matrix3d` pose after a round trip. The flat initial
+    // value is dropped as noise; the importer maps the declaration onto `Layer.preserve3D`.
+    const transformStyle = (computed.getPropertyValue('transform-style') || '').trim();
+    if (transformStyle === 'preserve-3d') {
+      parts.push(`transform-style: ${transformStyle}`);
+    }
   }
 
   if (opts.text) {
@@ -2092,6 +2099,47 @@ function liftBoxOntoCameraWrapper(html, distance, origin) {
   for (const key of ['left', 'top']) {
     inner = inner.replace(new RegExp('(^|;\\s*)' + key + ':\\s*[^;]+'), '$1' + key + ': 0px');
   }
+  // `transform-style: preserve-3d` keeps the projected box inside the parent 3D context (the
+  // exporter writes `perspective` + `preserve-3d` on the same element). Moving it onto the
+  // camera wrapper keeps the wrapper + inner pair in one 3D context; leaving it on the inner box
+  // would put a flat `perspective` box between the camera and the 3D content, and a re-import
+  // would add a `preserve-3d` wrapper layer every round.
+  const preserve3D = /(?:^|;\s*)transform-style:\s*preserve-3d(?=;|$)/.test(style);
+  if (preserve3D) {
+    inner = inner.replace(/(^|;\s*)transform-style:\s*preserve-3d\s*(?=;|$)/, '$1');
+  }
+  // When the split leaves nothing on the inner box but the identity matrix (the common case: the
+  // exporter wrote the whole `perspective` + `matrix3d` on one element), the inner box would
+  // round-trip back as an extra transparent layer per export. Drop it and keep the children
+  // directly under the camera box: the wrapper already carries the projection and `preserve-3d`.
+  let innerIsBareIdentity = preserve3D;
+  if (innerIsBareIdentity) {
+    const declarations = inner
+      .split(';')
+      .map((part) => part.trim())
+      .filter((part) => part.length > 0);
+    const ignored = new Set([
+      'position', 'left', 'top', 'width', 'height', 'box-sizing',
+      'transform', 'transform-origin', 'transform-style',
+    ]);
+    for (const declaration of declarations) {
+      const colon = declaration.indexOf(':');
+      if (colon < 0) {
+        innerIsBareIdentity = false;
+        break;
+      }
+      const name = declaration.slice(0, colon).trim().toLowerCase();
+      const value = declaration.slice(colon + 1).trim().toLowerCase();
+      if (!ignored.has(name)) {
+        innerIsBareIdentity = false;
+        break;
+      }
+      if (name === 'transform' && !/^matrix\(\s*1\s*,\s*0\s*,\s*0\s*,\s*1\s*,\s*0\s*,\s*0\s*\)$/.test(value)) {
+        innerIsBareIdentity = false;
+        break;
+      }
+    }
+  }
   const wrapperStyle = [
     'position: absolute',
     'left: ' + box.left,
@@ -2100,9 +2148,14 @@ function liftBoxOntoCameraWrapper(html, distance, origin) {
     'height: ' + box.height,
     'perspective: ' + distance + 'px',
     'perspective-origin: ' + origin,
-  ].join('; ');
+  ].concat(preserve3D ? ['transform-style: preserve-3d'] : []).join('; ');
   // `html.slice(...)` starts at the original opening tag's closing quote and already ends with the
   // element's own `</div>`, so only the wrapper's closing tag is appended.
+  if (innerIsBareIdentity) {
+    // No inner box to emit: the wrapper takes over the element's box and its children verbatim.
+    return '<div' + leadingAttributes + ' style="' + wrapperStyle + '"' +
+           html.slice(match[0].length);
+  }
   return '<div style="' + wrapperStyle + '"><div' + leadingAttributes + ' style="' + inner + '"' +
          html.slice(match[0].length) + '</div>';
 }
