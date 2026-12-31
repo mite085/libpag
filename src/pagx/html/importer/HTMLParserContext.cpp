@@ -32,6 +32,7 @@
 #include "pagx/nodes/Fill.h"
 #include "pagx/nodes/Image.h"
 #include "pagx/nodes/Layer.h"
+#include "pagx/nodes/Rectangle.h"
 #include "pagx/nodes/SolidColor.h"
 #include "pagx/nodes/Stroke.h"
 #include "pagx/nodes/State.h"
@@ -1459,6 +1460,101 @@ static bool TryFoldLineFragmentStack(Layer* host) {
   return true;
 }
 
+// CSS `text-decoration: underline` / `line-through` has no PAGX Text field, so the importer
+// materialises it as a decoration line (a 1px-tall Rectangle) beside the TextBox. The HTML
+// exporter writes that line as its own absolutely-positioned `height:1px` div next to the text
+// span, and html-snapshot then renders the text host as `div > span` with the line as a sibling
+// `div`. Re-importing leaves either `Layer > Layer > TextBox` or `Layer > TextBox + Layer(1px)`,
+// and the full-size inner text layer is only sometimes absorbed by the optimizer, so the host
+// alternates between wrapped and unwrapped across round trips. Fold a host whose children are a
+// full-size text layer plus a full-width 1px line layer back into the canonical
+// `Layer > TextBox + Rectangle(100% x 1px)` shape the exporter produced originally.
+static bool TryFoldTextDecorationLine(Layer* host) {
+  if (host == nullptr || host->children.size() != 2 || !host->contents.empty() ||
+      !host->styles.empty() || !host->filters.empty() || host->mask != nullptr ||
+      host->hasScrollRect || host->clipToBounds || host->blendMode != BlendMode::Normal ||
+      host->layout != LayoutMode::None || !host->matrix.isIdentity() ||
+      !host->matrix3D.isIdentity() || std::isnan(host->width) || std::isnan(host->height)) {
+    return false;
+  }
+  Layer* textLayer = nullptr;
+  Layer* lineLayer = nullptr;
+  for (auto* child : host->children) {
+    if (child == nullptr || !child->children.empty() || child->contents.empty() ||
+        !child->styles.empty() || !child->filters.empty() || child->mask != nullptr ||
+        child->hasScrollRect || child->clipToBounds || child->alpha != 1.0f ||
+        child->blendMode != BlendMode::Normal || !child->id.empty() || !child->name.empty() ||
+        !child->customData.empty() || !child->vmContext.empty() ||
+        !child->matrix.isIdentity() || !child->matrix3D.isIdentity() || child->flex != 0.0f ||
+        child->includeInLayout || !std::isnan(child->right) || !std::isnan(child->bottom) ||
+        !std::isnan(child->centerX) || !std::isnan(child->centerY)) {
+      return false;
+    }
+    const auto type = child->contents.front()->nodeType();
+    if (type == NodeType::TextBox || (type == NodeType::Text && textLayer == nullptr)) {
+      textLayer = child;
+    } else if (type == NodeType::Rectangle && lineLayer == nullptr) {
+      lineLayer = child;
+    } else {
+      return false;
+    }
+  }
+  if (textLayer == nullptr || lineLayer == nullptr) {
+    return false;
+  }
+  // The text layer fills the host; its measured box may be a fraction of a pixel shorter.
+  if (std::fabs(textLayer->width - host->width) > 0.5f ||
+      std::fabs(textLayer->height - host->height) > 0.5f ||
+      std::fabs(std::isnan(textLayer->left) ? 0.0f : textLayer->left) > 0.01f ||
+      std::fabs(std::isnan(textLayer->top) ? 0.0f : textLayer->top) > 0.01f) {
+    return false;
+  }
+  // The decoration line layer spans the host width, is one pixel tall and sits inside the host.
+  if (std::fabs(lineLayer->width - host->width) > 0.5f ||
+      std::fabs(lineLayer->height - 1.0f) > 0.05f ||
+      std::fabs(std::isnan(lineLayer->left) ? 0.0f : lineLayer->left) > 0.01f ||
+      std::isnan(lineLayer->top) || lineLayer->top < -0.01f ||
+      lineLayer->top + lineLayer->height > host->height + 0.5f) {
+    return false;
+  }
+  // A decoration line div holds a full-box Rectangle and its Fill. Anything else (a second shape,
+  // an image, a gradient fill) is not a plain 1px CSS bar.
+  if (lineLayer->contents.size() < 1 || lineLayer->contents.size() > 2 ||
+      lineLayer->contents.front() == nullptr ||
+      lineLayer->contents.front()->nodeType() != NodeType::Rectangle) {
+    return false;
+  }
+  for (size_t i = 1; i < lineLayer->contents.size(); i++) {
+    if (lineLayer->contents[i] == nullptr ||
+        lineLayer->contents[i]->nodeType() != NodeType::Fill) {
+      return false;
+    }
+  }
+  const auto* rect = static_cast<const Rectangle*>(lineLayer->contents.front());
+  // The line div's own solid background is emitted as a full-box Rectangle (100% x 100%).
+  if (std::isnan(rect->percentWidth) || std::fabs(rect->percentWidth - 100.0f) > 0.01f ||
+      std::isnan(rect->percentHeight) || std::fabs(rect->percentHeight - 100.0f) > 0.01f ||
+      !std::isnan(rect->left) || !std::isnan(rect->right) || !std::isnan(rect->top) ||
+      !std::isnan(rect->bottom) || !std::isnan(rect->centerX) || !std::isnan(rect->centerY)) {
+    return false;
+  }
+  // Now each axis is evaluated against the host's own box: the wrap axis carries the 1px
+  // thickness (the rectangle's own 100% height measured against the line div, not the host).
+  auto* inner = static_cast<Rectangle*>(lineLayer->contents.front());
+  inner->percentHeight = NAN;
+  inner->height = 1.0f;
+  // centerY is the offset of the box's center from the host's vertical center.
+  inner->centerY = lineLayer->top + 0.5f - host->height * 0.5f;
+  host->children.clear();
+  host->contents.push_back(textLayer->contents.front());
+  textLayer->contents.clear();
+  for (auto* element : lineLayer->contents) {
+    host->contents.push_back(element);
+  }
+  lineLayer->contents.clear();
+  return true;
+}
+
 // The HTML exporter encodes a centered single-run Text as an anchor span shifted by
 // `translateX(-50%)`. html-snapshot materializes that shift as a pure-translation wrapper layer
 // around an intrinsic-center text layer; fold the pair back into the host as a bare centered Text
@@ -1651,6 +1747,7 @@ Layer* HTMLParserContext::convertContainer(const std::shared_ptr<DOMNode>& eleme
     TryFoldAnchoredTextHost(contentHost);
   }
   TryFoldLineFragmentStack(contentHost);
+  TryFoldTextDecorationLine(contentHost);
   tryAbsorbMarkedTextWrapper(contentHost, box);
   // Rebuild any CSS mask / clip-path into a PAGX mask layer on the masked content layer. Runs
   // after children are attached so the mask layer is appended last; it shares `layer`'s local
