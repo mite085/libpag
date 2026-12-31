@@ -3344,15 +3344,18 @@ bool HTMLWriter::writeCollapsedInlineSvg(HTMLBuilder& out, const Layer* layer) {
   if (leaf == nullptr || wrapperCount == 0) {
     return false;
   }
-  // A layer whose whole content is one 100%-sized fill-only Rectangle/Ellipse is the shape
+  // A layer whose whole content is one 100%-sized solid-filled Rectangle/Ellipse is the shape
   // writeMergedBackgroundLayer emits as a plain CSS box (border-radius / background-color).
   // Collapsing it into an inline SVG <path> here would make the same layer alternate between the
   // CSS div and the SVG form across round trips whenever an anonymous wrapper chain appears above
-  // it, so leave such leaves to the CSS path.
+  // it, so leave such leaves to the CSS path. Gradient fills keep the SVG form (their CSS/gradient
+  // conversion belongs to the gradient code paths).
   if (leaf->contents.size() == 2 && leaf->contents[0] != nullptr &&
       leaf->contents[1] != nullptr && leaf->contents[1]->nodeType() == NodeType::Fill) {
+    const auto* fill = static_cast<const Fill*>(leaf->contents[1]);
     const auto type = leaf->contents[0]->nodeType();
-    if (type == NodeType::Rectangle || type == NodeType::Ellipse) {
+    if ((type == NodeType::Rectangle || type == NodeType::Ellipse) && fill->color != nullptr &&
+        fill->color->nodeType() == NodeType::SolidColor) {
       const auto* layoutNode = LayoutNode::AsLayoutNode(leaf->contents[0]);
       if (layoutNode != nullptr && !std::isnan(layoutNode->percentWidth) &&
           !std::isnan(layoutNode->percentHeight) &&
