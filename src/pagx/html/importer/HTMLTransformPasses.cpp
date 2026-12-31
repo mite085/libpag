@@ -317,8 +317,7 @@ void StyleSheetCollectorPass::apply(const std::shared_ptr<DOMNode>& root,
   // importer relies on this preserved block to map them onto PAGX animations (see
   // `spec/html_subset.md` §13). Skipped when the original `<style>` was preserved verbatim
   // (`preserveStyleBlock`), since the keyframes already survive there.
-  if ((!keyframesRules.empty() || !fontFaceRules.empty()) &&
-      !ctx.options().preserveStyleBlock) {
+  if ((!keyframesRules.empty() || !fontFaceRules.empty()) && !ctx.options().preserveStyleBlock) {
     auto styleNode = std::make_shared<DOMNode>();
     styleNode->name = "style";
     styleNode->type = DOMNodeType::Element;

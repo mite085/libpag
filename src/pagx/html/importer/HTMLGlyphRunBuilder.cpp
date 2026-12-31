@@ -19,8 +19,8 @@
 #include "pagx/html/importer/HTMLGlyphRunBuilder.h"
 #include <algorithm>
 #include <cmath>
-#include <cstdlib>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <unordered_map>
 #include <vector>
@@ -39,8 +39,8 @@
 #include "pagx/nodes/SolidColor.h"
 #include "pagx/nodes/Stroke.h"
 #include "pagx/nodes/Text.h"
-#include "renderer/UTF8Utils.h"
 #include "pagx/types/Data.h"
+#include "renderer/UTF8Utils.h"
 #include "tgfx/core/Bitmap.h"
 #include "tgfx/core/Font.h"
 #include "tgfx/core/ImageCodec.h"
@@ -72,8 +72,8 @@ bool ReadFontFile(const std::string& path, std::vector<uint8_t>& out) {
 // A CSS url(...) reference may be wrapped in quotes and may carry a `file://` scheme.
 std::string NormalizeUrl(const std::string& raw) {
   std::string s = Trim(raw);
-  if (s.size() >= 2 && ((s.front() == '\'' && s.back() == '\'') ||
-                        (s.front() == '"' && s.back() == '"'))) {
+  if (s.size() >= 2 &&
+      ((s.front() == '\'' && s.back() == '\'') || (s.front() == '"' && s.back() == '"'))) {
     s = s.substr(1, s.size() - 2);
   }
   if (s.compare(0, 7, "file://") == 0) {
@@ -143,8 +143,8 @@ void ParseOriginPx(const std::string& value, float& x, float& y) {
   auto tokens = SplitTopLevelWhitespace(value);
   auto parsePx = [](const std::string& token, float& out) {
     std::string t = Trim(token);
-    if (t.size() > 2 && (t.compare(t.size() - 2, 2, "px") == 0 ||
-                         t.compare(t.size() - 2, 2, "PX") == 0)) {
+    if (t.size() > 2 &&
+        (t.compare(t.size() - 2, 2, "px") == 0 || t.compare(t.size() - 2, 2, "PX") == 0)) {
       t = t.substr(0, t.size() - 2);
     }
     char* end = nullptr;
@@ -269,13 +269,13 @@ Font* HTMLGlyphRunBuilder::fontForFamily(const std::string& family) {
 
 void HTMLGlyphRunBuilder::collectGlyphSpans(const std::shared_ptr<DOMNode>& host,
                                             const HTMLInheritedStyle& inherited,
-                                            std::vector<GlyphSpan>& out, int depth,
-                                            float offsetX, float offsetY,
-                                            Transform2D inheritedTransform) {
+                                            std::vector<GlyphSpan>& out, int depth, float offsetX,
+                                            float offsetY, Transform2D inheritedTransform) {
   if (depth > 16) return;
   for (auto child = host->getFirstChild(); child; child = child->getNextSibling()) {
     if (child->type != DOMNodeType::Element) continue;
-    HTMLInheritedStyle childInherited = _styleCascade.resolveInheritedStyle(child, inherited, false);
+    HTMLInheritedStyle childInherited =
+        _styleCascade.resolveInheritedStyle(child, inherited, false);
     if (child->name == "span") {
       std::string text;
       for (auto t = child->getFirstChild(); t; t = t->getNextSibling()) {
@@ -305,10 +305,15 @@ void HTMLGlyphRunBuilder::collectGlyphSpans(const std::shared_ptr<DOMNode>& host
       if (box.transform.valid) {
         float ox = 0.0f, oy = 0.0f;
         ParseOriginPx(box.transform.originValue, ox, oy);
-        glyphTransform = {box.transform.pose.getRowColumn(0, 0), box.transform.pose.getRowColumn(1, 0),
-                          box.transform.pose.getRowColumn(0, 1), box.transform.pose.getRowColumn(1, 1),
-                          box.transform.pose.getRowColumn(0, 3), box.transform.pose.getRowColumn(1, 3),
-                          ox, oy, true};
+        glyphTransform = {box.transform.pose.getRowColumn(0, 0),
+                          box.transform.pose.getRowColumn(1, 0),
+                          box.transform.pose.getRowColumn(0, 1),
+                          box.transform.pose.getRowColumn(1, 1),
+                          box.transform.pose.getRowColumn(0, 3),
+                          box.transform.pose.getRowColumn(1, 3),
+                          ox,
+                          oy,
+                          true};
       }
       if (glyphTransform.valid) {
         float sx = 1.0f, sy = 1.0f, rot = 0.0f, skew = 0.0f;
@@ -339,10 +344,15 @@ void HTMLGlyphRunBuilder::collectGlyphSpans(const std::shared_ptr<DOMNode>& host
       Transform2D carry = inheritedTransform;
       if (childBox.transform.valid) {
         ParseOriginPx(childBox.transform.originValue, carry.originX, carry.originY);
-        carry = {childBox.transform.pose.getRowColumn(0, 0), childBox.transform.pose.getRowColumn(1, 0),
-                 childBox.transform.pose.getRowColumn(0, 1), childBox.transform.pose.getRowColumn(1, 1),
-                 childBox.transform.pose.getRowColumn(0, 3), childBox.transform.pose.getRowColumn(1, 3),
-                 carry.originX, carry.originY, true};
+        carry = {childBox.transform.pose.getRowColumn(0, 0),
+                 childBox.transform.pose.getRowColumn(1, 0),
+                 childBox.transform.pose.getRowColumn(0, 1),
+                 childBox.transform.pose.getRowColumn(1, 1),
+                 childBox.transform.pose.getRowColumn(0, 3),
+                 childBox.transform.pose.getRowColumn(1, 3),
+                 carry.originX,
+                 carry.originY,
+                 true};
       }
       collectGlyphSpans(child, childInherited, out, depth + 1, nextX, nextY, carry);
     }
@@ -501,9 +511,10 @@ Layer* HTMLGlyphRunBuilder::rebuild(const std::shared_ptr<DOMNode>& host,
     return nullptr;
   }
   auto layer = _document->makeNode<Layer>();
-  _layerBuilder.applySizeAndPosition(layer, containerBox);
-  _layerBuilder.applyLayerAttributes(layer, host, containerBox);
-  _layerBuilder.applyBoxTransform(layer, containerBox, host->name);
+  auto box = containerBox;
+  _layerBuilder.applySizeAndPosition(layer, box);
+  _layerBuilder.applyLayerAttributes(layer, host, box);
+  _layerBuilder.applyBoxTransform(layer, box, host->name);
   layer->contents.push_back(text);
   if (auto* fill = buildTextFill(spans)) {
     layer->contents.push_back(fill);

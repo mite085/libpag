@@ -34,10 +34,10 @@
 #include "pagx/nodes/Layer.h"
 #include "pagx/nodes/Rectangle.h"
 #include "pagx/nodes/SolidColor.h"
-#include "pagx/nodes/Stroke.h"
 #include "pagx/nodes/State.h"
 #include "pagx/nodes/StateMachine.h"
 #include "pagx/nodes/StateRegion.h"
+#include "pagx/nodes/Stroke.h"
 #include "pagx/nodes/Text.h"
 #include "pagx/nodes/TextBox.h"
 #include "pagx/runtime/Matrix3DDecompose.h"
@@ -1328,8 +1328,9 @@ bool CollectLineFragment(Layer* layer, LineFragment& out) {
     return false;
   }
   auto* textBox = static_cast<TextBox*>(content);
-  if (textBox->writingMode != WritingMode::Horizontal || textBox->paragraphAlign != ParagraphAlign::Near ||
-      textBox->overflow != Overflow::Visible || !textBox->padding.isZero() ||
+  if (textBox->writingMode != WritingMode::Horizontal ||
+      textBox->paragraphAlign != ParagraphAlign::Near || textBox->overflow != Overflow::Visible ||
+      !textBox->padding.isZero() ||
       (textBox->percentHeight > 0.0f && !std::isnan(textBox->percentHeight))) {
     return false;
   }
@@ -1364,8 +1365,8 @@ bool SameTextStyle(const Text* a, const Text* b) {
   return a->fontFamily == b->fontFamily && a->fontStyle == b->fontStyle &&
          a->fauxBold == b->fauxBold && a->fauxItalic == b->fauxItalic &&
          std::fabs(a->fontSize - b->fontSize) < 1e-3f &&
-         std::fabs(a->letterSpacing - b->letterSpacing) < 1e-3f &&
-         a->textAnchor == b->textAnchor && a->baseline == b->baseline;
+         std::fabs(a->letterSpacing - b->letterSpacing) < 1e-3f && a->textAnchor == b->textAnchor &&
+         a->baseline == b->baseline;
 }
 
 bool TextBoxPaintSame(const Element* a, const Element* b) {
@@ -1493,10 +1494,10 @@ static bool TryFoldTextDecorationLine(Layer* host) {
         !child->styles.empty() || !child->filters.empty() || child->mask != nullptr ||
         child->hasScrollRect || child->clipToBounds || child->alpha != 1.0f ||
         child->blendMode != BlendMode::Normal || !child->id.empty() || !child->name.empty() ||
-        !child->customData.empty() || !child->vmContext.empty() ||
-        !child->matrix.isIdentity() || !child->matrix3D.isIdentity() || child->flex != 0.0f ||
-        child->includeInLayout || !std::isnan(child->right) || !std::isnan(child->bottom) ||
-        !std::isnan(child->centerX) || !std::isnan(child->centerY)) {
+        !child->customData.empty() || !child->vmContext.empty() || !child->matrix.isIdentity() ||
+        !child->matrix3D.isIdentity() || child->flex != 0.0f || child->includeInLayout ||
+        !std::isnan(child->right) || !std::isnan(child->bottom) || !std::isnan(child->centerX) ||
+        !std::isnan(child->centerY)) {
       return false;
     }
     const auto type = child->contents.front()->nodeType();
@@ -1534,8 +1535,7 @@ static bool TryFoldTextDecorationLine(Layer* host) {
     return false;
   }
   for (size_t i = 1; i < lineLayer->contents.size(); i++) {
-    if (lineLayer->contents[i] == nullptr ||
-        lineLayer->contents[i]->nodeType() != NodeType::Fill) {
+    if (lineLayer->contents[i] == nullptr || lineLayer->contents[i]->nodeType() != NodeType::Fill) {
       return false;
     }
   }

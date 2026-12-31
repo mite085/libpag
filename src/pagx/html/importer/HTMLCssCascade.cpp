@@ -276,8 +276,8 @@ std::vector<RawCssRule> TokenizeStyleSheet(const std::string& css,
 
 static std::string StripQuotesLocal(const std::string& s) {
   std::string t = Trim(s);
-  if (t.size() >= 2 && ((t.front() == '\'' && t.back() == '\'') ||
-                        (t.front() == '"' && t.back() == '"'))) {
+  if (t.size() >= 2 &&
+      ((t.front() == '\'' && t.back() == '\'') || (t.front() == '"' && t.back() == '"'))) {
     return t.substr(1, t.size() - 2);
   }
   return t;

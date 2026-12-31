@@ -116,9 +116,8 @@ class HTMLGlyphRunBuilder {
     float originY = 0.0f;
     bool valid = false;
   };
-  void collectGlyphSpans(const std::shared_ptr<DOMNode>& host,
-                         const HTMLInheritedStyle& inherited, std::vector<GlyphSpan>& out,
-                         int depth, float offsetX, float offsetY,
+  void collectGlyphSpans(const std::shared_ptr<DOMNode>& host, const HTMLInheritedStyle& inherited,
+                         std::vector<GlyphSpan>& out, int depth, float offsetX, float offsetY,
                          Transform2D inheritedTransform);
   Font* fontForFamily(const std::string& family);
   Text* buildTextLayer(const std::vector<GlyphSpan>& spans, const HTMLBoxAttributes& containerBox,
