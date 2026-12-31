@@ -260,6 +260,7 @@ HTMLParserContext::HTMLParserContext(const HTMLImporter::Options& options) : _op
   // the input file's parent directory.
   if (!_options.basePath.empty()) {
     _imageResources->setBasePath(_options.basePath);
+    _textFragmentBuilder->setBasePath(_options.basePath);
   }
 }
 
@@ -351,6 +352,7 @@ std::shared_ptr<PAGXDocument> HTMLParserContext::parseFile(const std::string& fi
     return nullptr;
   }
   _imageResources->setBasePath(DirectoryOf(filePath));
+  _textFragmentBuilder->setBasePath(DirectoryOf(filePath));
   return parseDOM(dom);
 }
 

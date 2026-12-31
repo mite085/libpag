@@ -404,6 +404,8 @@ if (PAG_BUILD_PAGX)
             src/pagx/html/importer/HTMLDiagnosticSink.h
             src/pagx/html/importer/HTMLElementEmitter.cpp
             src/pagx/html/importer/HTMLFlexInferencePass.cpp
+            src/pagx/html/importer/HTMLGlyphRunBuilder.cpp
+            src/pagx/html/importer/HTMLGlyphRunBuilder.h
             src/pagx/html/importer/HTMLIdAllocator.cpp
             src/pagx/html/importer/HTMLIdAllocator.h
             src/pagx/html/importer/HTMLImageResources.cpp
@@ -469,6 +471,14 @@ if (PAG_BUILD_PAGX)
     file(GLOB BROTLI_ENC_SOURCES ${BROTLI_DIR}/c/enc/*.c)
     set(WOFF2_ALL_SOURCES ${WOFF2_SOURCES} ${BROTLI_COMMON_SOURCES} ${BROTLI_ENC_SOURCES})
     list(APPEND PAG_FILES ${WOFF2_ALL_SOURCES})
+    # HTML importer reads the WOFF2 fonts the exporter wrote next to the HTML and turns them back
+    # into glyph outlines: include the WOFF2 decoder + brotli decoder in the HTML-enabled library.
+    if (PAG_BUILD_HTML)
+        file(GLOB BROTLI_DEC_SOURCES ${BROTLI_DIR}/c/dec/*.c)
+        set(WOFF2_DEC_SOURCES ${WOFF2_DIR}/src/woff2_dec.cc ${BROTLI_DEC_SOURCES})
+        list(APPEND PAG_FILES ${WOFF2_DEC_SOURCES})
+        set_source_files_properties(${WOFF2_DEC_SOURCES} PROPERTIES COMPILE_OPTIONS "-w")
+    endif ()
     list(APPEND PAG_INCLUDES ${WOFF2_DIR}/include ${BROTLI_DIR}/c/include)
     # Suppress warnings for third-party woff2/brotli code that does not pass -Werror -Weffc++.
     set_source_files_properties(${WOFF2_ALL_SOURCES} PROPERTIES COMPILE_OPTIONS "-w")

@@ -23,6 +23,7 @@
 #include <string>
 #include <vector>
 #include "pagx/html/importer/HTMLBoxAttributes.h"
+#include "pagx/html/importer/HTMLGlyphRunBuilder.h"
 #include "pagx/types/Color.h"
 
 namespace pagx {
@@ -30,6 +31,7 @@ namespace pagx {
 struct DOMNode;
 class Fill;
 class HTMLDiagnosticSink;
+class HTMLGlyphRunBuilder;
 class HTMLIdAllocator;
 class HTMLLayerBuilder;
 class HTMLStyleCascade;
@@ -113,6 +115,10 @@ class HTMLTextFragmentBuilder {
 
   /** Wires the document handle. Must be called once after the document has been constructed. */
   void bindDocument(PAGXDocument* document);
+
+  /** Sets the directory used to resolve `@font-face` WOFF2 font URLs (relative to the input
+   *  HTML file). */
+  void setBasePath(std::string basePath);
 
   /** Converts a text-leaf element (`<p>`, `<h1..6>`, `<span>`, `<a>`) into a Layer subtree. */
   Layer* convertTextLeaf(const std::shared_ptr<DOMNode>& element, const HTMLBoxAttributes& box,
@@ -216,6 +222,8 @@ class HTMLTextFragmentBuilder {
   HTMLStyleCascade& _styleCascade;
   HTMLIdAllocator& _idAllocator;
   PAGXDocument* _document = nullptr;
+  // Rebuilds glyph-run text from a WOFF2/PUA host whose semantic text string is empty.
+  std::unique_ptr<HTMLGlyphRunBuilder> _glyphRunBuilder = nullptr;
 };
 
 }  // namespace pagx

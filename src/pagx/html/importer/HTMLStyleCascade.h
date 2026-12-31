@@ -117,6 +117,10 @@ class HTMLStyleCascade {
     return _keyframes;
   }
 
+  /** Returns the `@font-face` `src` URL for `family` (unquoted), or an empty string. Populated by
+   *  `collectStyles`; consumed by the WOFF2 glyph-run rebuild. */
+  std::string fontFaceUrl(const std::string& family) const;
+
  private:
   void parseStyleBlock(const std::shared_ptr<DOMNode>& styleNode);
   void mergeClassRules(const std::string& classAttribute, PropertyMap& out);
@@ -182,6 +186,9 @@ class HTMLStyleCascade {
   // `@keyframes` rules collected from `<style>` blocks, keyed by keyframes name. The last
   // definition of a given name wins, matching CSS cascade order.
   std::unordered_map<std::string, html::CssKeyframesRule> _keyframes = {};
+
+  // `@font-face` rules collected from `<style>` blocks, family -> src url.
+  std::unordered_map<std::string, std::string> _fontFaces = {};
 };
 
 }  // namespace pagx

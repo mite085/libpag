@@ -160,11 +160,20 @@ void HTMLStyleCascade::parseStyleBlock(const std::shared_ptr<DOMNode>& styleNode
   std::vector<CssKeyframesRule> keyframesRules;
   auto rules = TokenizeStyleSheet(textChild->name, droppedAtRules, keyframesRules);
   for (auto& at : droppedAtRules) {
+    if (ToLower(Trim(at)).compare(0, 11, "@font-face") == 0) {
+      continue;
+    }
     _diagnostics.warn("html: at-rule '" + at + "' not supported in <style>; dropped");
   }
   // Keep `@keyframes` so the animation builder can map them onto PAGX animations (see §13).
   for (auto& kf : keyframesRules) {
     _keyframes[kf.name] = std::move(kf);
+  }
+  // `@font-face` rules let the WOFF2 glyph-run rebuild find the font the exporter wrote.
+  std::vector<CssFontFaceRule> fontFaces;
+  ParseFontFaceRules(textChild->name, fontFaces);
+  for (auto& face : fontFaces) {
+    _fontFaces[face.family] = face.srcUrl;
   }
   for (auto& rule : rules) {
     if (rule.declarations.empty()) continue;
@@ -192,6 +201,11 @@ void HTMLStyleCascade::parseStyleBlock(const std::shared_ptr<DOMNode>& styleNode
                         "' in <style>; declarations dropped");
     }
   }
+}
+
+std::string HTMLStyleCascade::fontFaceUrl(const std::string& family) const {
+  auto it = _fontFaces.find(family);
+  return it == _fontFaces.end() ? std::string() : it->second;
 }
 
 void HTMLStyleCascade::mergeClassRules(const std::string& classAttribute, PropertyMap& out) {

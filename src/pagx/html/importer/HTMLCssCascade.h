@@ -77,6 +77,23 @@ struct CssKeyframesRule {
 };
 
 /**
+ * A parsed `@font-face { font-family: …; src: url(…) … }` rule. `family` is the unquoted family
+ * name and `srcUrl` the first `url(…)` reference. The HTML exporter emits one such rule per
+ * WOFF2 font it wrote next to the HTML; the importer reads the font back through the URL to
+ * rebuild the glyph outlines of a WOFF2/PUA text group.
+ */
+struct CssFontFaceRule {
+  std::string family = {};
+  std::string srcUrl = {};
+};
+
+/**
+ * Collects the `@font-face` rules of a `<style>` block into `out`. Mirrors `TokenizeStyleSheet`'s
+ * permissive scanning: malformed rules are skipped.
+ */
+void ParseFontFaceRules(const std::string& css, std::vector<CssFontFaceRule>& out);
+
+/**
  * Tokenises CSS text into top-level `(selectors, declarations)` rules. Most `@`-rules (`@media`,
  * `@font-face`, ...) are skipped: the matching brace is tracked so parsing stays synchronised,
  * but their body is not emitted (a single record describing the dropped at-rule is appended to

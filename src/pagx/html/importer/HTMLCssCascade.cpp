@@ -274,6 +274,89 @@ std::vector<RawCssRule> TokenizeStyleSheet(const std::string& css,
   return rules;
 }
 
+static std::string StripQuotesLocal(const std::string& s) {
+  std::string t = Trim(s);
+  if (t.size() >= 2 && ((t.front() == '\'' && t.back() == '\'') ||
+                        (t.front() == '"' && t.back() == '"'))) {
+    return t.substr(1, t.size() - 2);
+  }
+  return t;
+}
+
+void ParseFontFaceRules(const std::string& css, std::vector<CssFontFaceRule>& out) {
+  size_t pos = 0;
+  while (pos < css.size()) {
+    SkipWhitespaceAndComments(css, pos);
+    if (pos >= css.size()) break;
+    if (css[pos] != '@') {
+      // Skip a normal rule.
+      auto brace = css.find('{', pos);
+      if (brace == std::string::npos) break;
+      pos = SkipBalancedBlock(css, brace);
+      continue;
+    }
+    size_t start = pos;
+    size_t brace = std::string::npos;
+    for (size_t i = pos; i < css.size(); i++) {
+      char c = css[i];
+      if (c == '/' && i + 1 < css.size() && css[i + 1] == '*') {
+        auto end = css.find("*/", i + 2);
+        i = (end == std::string::npos) ? css.size() - 1 : end + 1;
+        continue;
+      }
+      if (c == '{') {
+        brace = i;
+        break;
+      }
+      if (c == ';') {
+        pos = i + 1;
+        break;
+      }
+    }
+    if (brace == std::string::npos) {
+      if (pos == start) pos = css.size();
+      continue;
+    }
+    std::string head = Trim(css.substr(start, brace - start));
+    auto tokens = SplitTopLevelWhitespace(head);
+    std::string atName = tokens.empty() ? "" : ToLower(tokens[0]);
+    size_t blockEnd = SkipBalancedBlock(css, brace);
+    if (atName != "@font-face") {
+      pos = blockEnd;
+      continue;
+    }
+    std::string body = css.substr(brace + 1, blockEnd - brace - 2);
+    CssFontFaceRule rule = {};
+    size_t p = 0;
+    while (p < body.size()) {
+      size_t semi = body.find(';', p);
+      std::string decl = body.substr(p, semi == std::string::npos ? std::string::npos : semi - p);
+      p = semi == std::string::npos ? body.size() : semi + 1;
+      auto colon = decl.find(':');
+      if (colon == std::string::npos) continue;
+      std::string key = ToLower(Trim(decl.substr(0, colon)));
+      std::string value = Trim(decl.substr(colon + 1));
+      if (key == "font-family") {
+        rule.family = StripQuotesLocal(value);
+      } else if (key == "src") {
+        // First `url(...)` token.
+        auto urlAt = ToLower(value).find("url(");
+        if (urlAt != std::string::npos) {
+          auto open = value.find('(', urlAt);
+          auto close = value.find(')', open == std::string::npos ? 0 : open + 1);
+          if (open != std::string::npos && close != std::string::npos) {
+            rule.srcUrl = StripQuotesLocal(value.substr(open + 1, close - open - 1));
+          }
+        }
+      }
+    }
+    if (!rule.family.empty() && !rule.srcUrl.empty()) {
+      out.push_back(std::move(rule));
+    }
+    pos = blockEnd;
+  }
+}
+
 std::string SerializeKeyframes(const std::vector<CssKeyframesRule>& keyframesRules) {
   std::string out;
   for (const auto& rule : keyframesRules) {

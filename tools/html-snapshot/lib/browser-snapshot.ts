@@ -5711,6 +5711,26 @@ function snapshotMainImpl(opts) {
     styleBlock += animKeyframesText.trim();
   }
 
+  // Keep the page's `@font-face` rules so the importer can read the WOFF2 fonts the exporter
+  // wrote next to the HTML and rebuild the glyph outlines of a WOFF2/PUA text group. `cssText`
+  // carries the relative `url(...)` verbatim (same directory base as the source HTML).
+  if (document.styleSheets) {
+    for (const sheet of document.styleSheets) {
+      let rules = null;
+      try {
+        rules = sheet.cssRules;
+      } catch (_) {
+        continue;
+      }
+      if (!rules) continue;
+      for (const rule of rules) {
+        if (rule && typeof rule.cssText === 'string' && rule.cssText.indexOf('@font-face') === 0) {
+          styleBlock += '\n' + rule.cssText;
+        }
+      }
+    }
+  }
+
   // Flush the synthesized geometric-clip-path `<clipPath>` defs into a single
   // hidden `<svg>` at the top of <body>. `display:none` keeps it out of the
   // browser preview render, but the pagx importer's `collectSharedDefs` still

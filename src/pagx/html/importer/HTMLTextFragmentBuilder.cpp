@@ -24,6 +24,7 @@
 #include "pagx/PAGXDocument.h"
 #include "pagx/html/importer/HTMLDetail.h"
 #include "pagx/html/importer/HTMLDiagnosticSink.h"
+#include "pagx/html/importer/HTMLGlyphRunBuilder.h"
 #include "pagx/html/importer/HTMLIdAllocator.h"
 #include "pagx/html/importer/HTMLLayerBuilder.h"
 #include "pagx/html/importer/HTMLStyleCascade.h"
@@ -64,10 +65,16 @@ HTMLTextFragmentBuilder::HTMLTextFragmentBuilder(HTMLDiagnosticSink& sink,
                                                  HTMLIdAllocator& idAllocator)
     : _diagnostics(sink), _valueParser(valueParser), _layerBuilder(layerBuilder),
       _styleCascade(styleCascade), _idAllocator(idAllocator) {
+  _glyphRunBuilder = std::make_unique<HTMLGlyphRunBuilder>(sink, layerBuilder, styleCascade);
 }
 
 void HTMLTextFragmentBuilder::bindDocument(PAGXDocument* document) {
   _document = document;
+  _glyphRunBuilder->bindDocument(document);
+}
+
+void HTMLTextFragmentBuilder::setBasePath(std::string basePath) {
+  _glyphRunBuilder->setBasePath(std::move(basePath));
 }
 
 Text* HTMLTextFragmentBuilder::buildTextElement(const TextFragment& fragment) {
@@ -210,6 +217,15 @@ Layer* HTMLTextFragmentBuilder::convertPAGXTextHost(const std::shared_ptr<DOMNod
   TextFragment frag = makeFragment(runStyle);
   applyPagxTextMetadata(frag, element.get());
   if (frag.text.empty()) {
+    // A Text whose content is a GlyphRun carries no readable text string; the exporter wrote
+    // the glyph spans under an empty-data-pagx-text host. Rebuild the glyph run from them.
+    HTMLBoxAttributes glyphBox = containerBox;
+    glyphBox.rightPx = NAN;
+    glyphBox.bottomPx = NAN;
+    if (auto* glyphLayer = _glyphRunBuilder->rebuild(element, glyphBox, containerStyle)) {
+      _idAllocator.assign(glyphLayer, element);
+      return glyphLayer;
+    }
     return nullptr;
   }
 
